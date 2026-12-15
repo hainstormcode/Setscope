@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Setscope</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.mjs" type="module"></script>
+</head>
+<body>
+<header id="top">
+  <div class="brand"><img src="mark.svg" width="38" height="26" alt="">Setscope</div>
+  <label class="search"><i data-icon="search"></i><input id="search" aria-label="Search sets, tracks, plug-ins and locators" placeholder="Search sets, tracks, plug-ins, locators…" type="search" autocomplete="off"><kbd id="shortcut">⌘ K</kbd></label>
+  <div class="fill"></div>
+  <button id="folder" class="outline" title="Scan a folder"><i data-icon="folderPlus"></i>Add folder</button>
+  <button id="scan" class="primary"><i data-icon="scan"></i>Scan disks</button>
+  <button id="settings" class="icon" title="Settings and scan history"><i data-icon="settings"></i></button>
+</header>
+<div id="status" hidden><span class="busy"></span><b></b><span id="dir"></span><button id="cancel">Stop scan</button></div>
+<div id="shell">
+  <aside>
+    <nav id="library">
+      <h4>Library</h4>
+      <button data-mode="all"><i data-icon="layers"></i>All sets<span></span></button>
+      <button data-mode="fav"><i data-icon="star"></i>Favorites<span></span></button>
+      <button data-mode="recent"><i data-icon="clock"></i>Recently opened<span></span></button>
+      <button data-mode="backup"><i data-icon="archive"></i>Backups<span></span></button>
+    </nav>
+    <div id="filters">
+      <h4>Filters<button id="reset">Reset</button></h4>
+      <label class="label" for="bpmMin">Tempo <small>BPM</small></label>
+      <div class="pair"><input id="bpmMin" type="number" min="1" placeholder="Min"><span>–</span><input id="bpmMax" type="number" min="1" placeholder="Max" aria-label="Maximum BPM"></div>
+      <label class="label" for="key">Key</label>
+      <select id="key"></select>
+      <label class="label" for="tracksMin">Track count</label>
+      <div class="pair"><input id="tracksMin" type="number" min="0" placeholder="Min"><span>–</span><input id="tracksMax" type="number" min="0" placeholder="Max" aria-label="Maximum tracks"></div>
+      <label class="label" for="folderFilter">Folder</label>
+      <select id="folderFilter"></select>
+      <div class="label pluginLabel">Plug-ins <div class="segment"><button class="on" id="all">All</button><button id="any">Any</button></div></div>
+      <label class="plugSearch"><i data-icon="search"></i><input id="pluginSearch" type="search" placeholder="Find plug-ins"></label>
+      <div id="plugins"></div>
+    </div>
+    <button id="source"><i data-icon="drive"></i><span></span><i data-icon="right"></i></button>
+  </aside>
+  <main>
+    <section id="browser">
+      <div class="sectionTitle">
+        <h1>All sets</h1><span id="count"></span><button id="exampleTag" title="About the example sets" hidden>Example library</button>
+        <div class="fill"></div>
+        <button id="refresh" class="icon" title="Repeat the last scan"><i data-icon="refresh"></i></button>
+        <button id="columns"><i data-icon="columns"></i>Columns<i data-icon="down"></i></button>
+      </div>
+      <div id="grid" role="table" aria-label="Live sets" tabindex="0">
+        <div id="head" role="row"></div><div id="rows"></div>
+      </div>
+      <div id="empty" hidden><i data-icon="search"></i><b>No matching sets</b><span></span><button class="outline">Clear filters</button></div>
+    </section>
+    <div id="split" title="Drag to resize the preview"></div>
+    <section id="inspector">
+      <div id="details"></div>
+      <section id="preview" tabindex="0" aria-label="Arrangement player">
+        <div id="controls">
+          <button id="play" class="icon" title="Play or pause (Space)"><i data-icon="play"></i></button>
+          <button id="stop" class="icon" title="Stop playback"><i data-icon="stop"></i></button>
+          <span id="musical" title="Bar · beat · sixteenth">1.1.1</span>
+          <span id="clock"><b>0:00</b> / <span>0:00</span></span>
+          <div class="fill"></div>
+          <button id="curves" aria-pressed="true" title="Show or hide automation lines. Audio stays automated."><i data-icon="automation"></i>Automation</button>
+          <button id="locators" title="Find locators (L)"><i data-icon="flag"></i><span>Locators</span></button>
+          <button id="volume" class="icon" aria-pressed="false" title="Mute preview"><i data-icon="volume"></i></button>
+          <input type="range" id="level" min="0" max="100" value="64" aria-label="Preview volume">
+          <div class="divider"></div>
+          <button id="minus" class="icon" title="Zoom out"><i data-icon="minus"></i></button>
+          <button id="plus" class="icon" title="Zoom in"><i data-icon="plus"></i></button>
+          <button id="expand" class="icon" title="Expand preview (F)"><i data-icon="expand"></i></button>
+        </div>
+        <div id="timeline" tabindex="-1">
+          <div id="overview" title="Drag through the full song"><canvas></canvas><div id="viewport"></div><div id="miniStart" hidden></div><div id="miniNeedle"></div></div>
+          <div id="lanehead"><small></small><span class="mixKey"><b>Vol · dB</b><b>Pan</b></span></div>
+          <div id="ruler" title="Drag to move the playhead"><canvas></canvas><div id="markers"></div></div>
+          <div id="labels"><div></div></div>
+          <div id="scroll"><div id="area"></div></div>
+          <canvas id="drawing"></canvas><i id="startPoint" hidden></i><div id="needle" role="slider" tabindex="0" aria-label="Playhead" aria-valuemin="0" title="Drag playhead"></div>
+          <div id="noClips" hidden>No arrangement clips</div>
+        </div>
+        <div id="readout"></div>
+      </section>
+      <div id="message" role="status" hidden></div>
+    </section>
+  </main>
+</div>
+<div id="popover" hidden></div>
+<dialog id="dialog"></dialog>
+<div id="toast" hidden></div>
+</body>
+</html>

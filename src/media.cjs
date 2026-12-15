@@ -1,0 +1,144 @@
+'use strict';
+const fs=require('node:fs');
+const path=require('node:path');
+
+function candidates(setFile,c) {
+  const dir=path.dirname(setFile);
+  const base=/^backup$/i.test(path.basename(dir)) ? path.dirname(dir) : dir;
+  const norm=s=>s.replaceAll('\\','/');
+  const rel=norm(c.relative||''), abs=norm(c.absolute||'');
+  const files=[];
+  if(rel && !path.isAbsolute(rel) && !/^[a-z]:/i.test(rel)) {
+    files.push(path.resolve(base,rel),path.resolve(dir,rel));
+  }
+  if(path.isAbsolute(abs)) files.push(abs);
+  for(const p of [rel,abs]) {
+    const m=p.match(/(?:^|\/)(Samples\/.+)$/i);
+    if(m) files.push(path.join(base,m[1]),path.join(path.dirname(base),m[1]));
+    if(p) for(const folder of ['Samples/Imported','Samples/Recorded','Samples/Processed/Consolidate','']) {
+      files.push(path.join(base,folder,path.basename(p)));
+    }
+  }
+  return [...new Set(files)].filter(file=>/\.(?:wav|wave|aif|aiff|aifc|mp3|flac|ogg|opus|m4a|aac|webm)$/i.test(file) &&
+    !/^[\\/]{2}|^\/(?:dev|proc)\//i.test(file) && !file.slice(2).includes(':'));
+}
+function aiffRate(b,i){
+  return Math.round((b.readUInt32BE(i+2)+b.readUInt32BE(i+6)/2**32) * 2**((b.readUInt16BE(i)&32767)-16383-31));
+}
+// Describe the sample data so the player can request short windows of long recordings.
+function header(b,size) {
+  let be=false,float=false,rate=0,channels=0,bits=0,offset=0,length=0;
+  const type=b.toString('ascii',0,4), format=b.toString('ascii',8,12);
+  const wav=(type==='RIFF'||type==='RF64') && format==='WAVE';
+  const aif=type==='FORM' && (format==='AIFF'||format==='AIFC');
+  if(!wav && !aif) {
+    if(!/^(?:ID3|OggS|fLaC)/.test(type) && !(b[0]===255 && (b[1]&224)===224) &&
+      b.toString('ascii',4,8)!=='ftyp' && b.readUInt32BE(0)!==0x1a45dfa3) throw Error('Unrecognized audio header');
+    return {encoded:true,size};
+  }
+  for(let i=12;i+8<=b.length;){
+    const name=b.toString('ascii',i,i+4), len=wav?b.readUInt32LE(i+4):b.readUInt32BE(i+4);
+    const start=i+8;
+    if(name==='fmt ' && wav) {
+      let tag=b.readUInt16LE(start);
+      if(tag===65534) tag=b.readUInt16LE(start+24);
+      if(tag!==1 && tag!==3) return {encoded:true,size};
+      float=tag===3;channels=b.readUInt16LE(start+2);rate=b.readUInt32LE(start+4);bits=b.readUInt16LE(start+14);
+    } else if(name==='COMM' && aif){
+      channels=b.readUInt16BE(start);bits=b.readUInt16BE(start+6); rate=aiffRate(b,start+8);
+      const codec=format==='AIFC'?b.toString('ascii',start+18,start+22):'NONE';
+      be=codec!=='sowt';float=/^fl(32|64)$/i.test(codec);
+      if(!float && !['sowt','NONE','twos'].includes(codec)) throw Error('Unsupported AIFF compression');
+    } else if(name==='data' && wav){offset=start;length=len===0xffffffff?size-start:len;break;}
+    else if(name==='SSND' && aif){offset=start+8+b.readUInt32BE(start);length=len-(offset-start);break;}
+    i=start+len+(len%2);
+  }
+  if(!offset || !(rate>=3000 && rate<=384000) || !channels || channels>64 ||
+    !(float?[32,64]:[8,16,24,32]).includes(bits)) return {encoded:true,size};
+  const stride=channels*bits/8;
+  const frames=Math.floor(Math.min(size-offset,length)/stride);
+  if(frames<=0) throw Error('Empty sample');
+  return {offset,rate,be,float,bits,channels,stride,frames,unsigned:wav && bits===8};
+}
+function probe(file) {
+  const stat=fs.statSync(file);
+  if(!stat.isFile() || stat.size<12) throw Error('Missing audio');
+  const fd=fs.openSync(file,'r');
+  try{
+    const buf=Buffer.alloc(Math.min(65536,stat.size));
+    fs.readSync(fd,buf,0,buf.length,0);
+    const h=header(buf,stat.size);
+    if(h.encoded && h.size>96*1024**2) throw Error('Compressed sample exceeds 96 MiB');
+    return h;
+  }finally{fs.closeSync(fd);}
+}
+function resolveMedia(file,data) {
+  const refs=new Map(), paths=new Map(), media=[], missing=new Set();
+  for(const track of data.tracks) for(const c of track.clips) {
+    if(c.kind!=='audio') continue;
+    const key=JSON.stringify([c.relative,c.absolute]);
+    if(!refs.has(key)) {
+      let id=-1,issue='';
+      for(const p of candidates(file,c)) {
+        if(paths.has(p)) {id=paths.get(p);break;}
+        try {
+          const meta=probe(p);
+          id=media.length;
+          media.push({path:p,meta});paths.set(p,id);break;
+        }catch(err) {if(err.code!=='ENOENT' && err.code!=='ENOTDIR') issue=err.message;}
+      }
+      refs.set(key,id);
+      if(id<0) missing.add(((c.relative||c.absolute||c.name).split(/[\\/]/).pop()||'Unnamed audio')+(issue?' — '+issue:''));
+    }
+    c.media=refs.get(key);
+  }
+  return {data:{...data,missing:[...missing],media:media.map(m=>m.meta)},media};
+}
+async function readWindow(item,start,count) {
+  if(!item || !Number.isSafeInteger(start) || !Number.isSafeInteger(count) || start<0 || count<1) throw Error('Invalid audio request');
+  const h=item.meta;
+  let length,offset;
+  if(h.encoded) {length=h.size;offset=0;}
+  else {
+    if(start>=h.frames) throw Error('Outside sample');
+    length=Math.min(count,h.frames-start)*h.stride;
+    if(length>16*1024**2) throw Error('Audio window too large');
+    offset=h.offset+start*h.stride;
+  }
+  const fd=await fs.promises.open(item.path,'r');
+  try{
+    const bytes=Buffer.alloc(length);
+    let n=0;
+    while(n<length) {
+      const result=await fd.read(bytes,n,length-n,offset+n);
+      if(!result.bytesRead) break;
+      n+=result.bytesRead;
+    }
+    return bytes.subarray(0,n);
+  }finally{await fd.close();}
+}
+module.exports={candidates,header,probe,resolveMedia,readWindow};
+
+// Sample short windows for a quick overview without decoding an entire multitrack set.
+function peaks(item) {
+  const {meta:h}=item;
+  if(h.encoded)return null;
+  const fd=fs.openSync(item.path,'r'),n=Math.min(384,h.frames);
+  const out=new Float32Array(n),step=Math.max(1,Math.floor(h.frames/n));
+  const block=Buffer.alloc(Math.min(step,256)*h.stride);
+  try{
+    for(let k=0;k<n;k++){
+      const bytes=fs.readSync(fd,block,0,block.length,h.offset+Math.floor(k*h.frames/n)*h.stride);
+      let max=0;
+      for(let i=0;i+h.stride<=bytes;i+=h.stride){
+        const o=i+(h.be?0:h.bits/8-1);
+        const v=h.float?block['read'+(h.bits===32?'Float':'Double')+(h.be?'BE':'LE')](i):
+          (h.unsigned?block[o]-128:block.readInt8(o))/128;
+        if(isFinite(v))max=Math.max(max,Math.abs(v));
+      }
+      out[k]=Math.min(1,max);
+    }
+    return out;
+  } finally{fs.closeSync(fd);}
+}
+module.exports.peaks=peaks;

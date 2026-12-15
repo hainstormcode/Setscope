@@ -1,0 +1,6 @@
+node_modules/
+dist/
+runtimes/
+*.als
+*.sqlite*
+.DS_Store
