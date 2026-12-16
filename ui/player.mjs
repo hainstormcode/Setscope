@@ -11,7 +11,9 @@ export class Player {
   }
   load(set){
     this.pause();this.set=set;
+    this.channels=new Map(set.channels?.map(c=>[c.id,c]));
     for(const t of set.tracks){
+      if(set.format==='flp')continue;
       t.voice=t.type==='midi'?drumType(t.name):null;
       t.drum=!!t.voice;
     }
@@ -24,6 +26,7 @@ export class Player {
   }
   clips(t){return t.clips;}
   beginning(){
+    if(this.set.format==='flp')return 0;
     let beat=Infinity;
     for(const t of this.set.tracks)for(const c of this.clips(t))if(!c.disabled)beat=Math.min(beat,c.start);
     return isFinite(beat)?Math.max(0,beat):0;
@@ -32,7 +35,7 @@ export class Player {
     return this.playing?clamp(this.position+(this.ctx.currentTime-this.startTime)/this.spb,this.position,this.duration):this.position;
   }
   async toggle(){
-    if(this.playing || this.starting){this.pause();return;}
+    if(this.playing || this.starting){this.stop();return;}
     this.position=this.anchor;
     return this.play();
   }
@@ -58,7 +61,10 @@ export class Player {
     this.onChange();
   }
   mix(){this.mixer?.update();}
-  stop(){this.pause();}
+  stop(){
+    this.pause();
+    if(this.set?.format==='flp'){this.position=this.anchor;this.onChange();}
+  }
   mark(beat){
     if(this.playing || this.starting){
       this.anchor=clamp(beat,0,this.duration);
@@ -115,10 +121,10 @@ export class Player {
   }
   async audio(t,c,p,token){
     if(c.media<0 || !this.set.media[c.media])return;
-    const when=this.time(p.at),finish=this.time(p.end);
+    const when=this.time(p.at),finish=this.time(p.end),voiceRevision=t.voiceRevision;
     try {
       let [buf,off]=await this.sample(c.media,p.offset,(finish-when)*p.speed);
-      if(token!==this.token || !buf || this.ctx.currentTime>=finish)return;
+      if(token!==this.token || t.voiceRevision!==voiceRevision || !buf || this.ctx.currentTime>=finish)return;
       let speed=p.speed;
       // Live's unwarped clips already advance in seconds at the pitch rate.
       // For warped clips the pitch is independent of the beat-to-source map.
@@ -129,7 +135,7 @@ export class Player {
       const begin=Math.max(this.ctx.currentTime,when),offset=off+(begin-when)*speed;
       if(begin>=finish || offset>=buf.duration)return;
       const s=this.ctx.createBufferSource(),g=this.ctx.createGain();
-      s.buffer=buf;s.playbackRate.value=speed;g.gain.value=clamp(c.gain,0,3);
+      s.track=t;s.buffer=buf;s.playbackRate.value=speed;g.gain.value=clamp(c.gain,0,3);
       s.connect(g).connect(this.mixer.input(t));this.register(s);
       s.start(begin,offset);s.stop(finish);
     }catch(e){if(token===this.token)this.onIssue(c.name||c.relative||'Audio',e.message);}
@@ -137,21 +143,19 @@ export class Player {
   toggleDrum(t){
     if(!t.voice)return;
     t.drum=!t.drum;
+    t.voiceRevision=(t.voiceRevision||0)+1;
     if(!this.playing)return;
     // Replace just this lane's queued notes, preserving the transport and other voices.
     for(const s of this.sources)if(s.track===t){s.stop();this.sources.delete(s);}
     const from=this.beat;
-    for(const c of t.clips){
-      if(c.kind!=='midi' || c.disabled || c.end<=from || c.start>=this.cursor)continue;
-      for(const n of noteParts(c,from,this.cursor,this.spb,from))this.note(t,n);
-    }
+    this.scheduleTrack(t,from,this.cursor,from);
   }
-  note(t,n) {
+  note(t,n,kind=t.voice) {
     if(n.key<0 || n.key>127 || this.sources.size>2500)return;
     const when=Math.max(this.ctx.currentTime,this.time(n.at)),end=this.time(n.end);
     if(end<=when)return;
-    if(t.drum && t.voice){
-      const voice=drumVoice(t.voice,n.key);
+    if(t.drum && kind){
+      const voice=drumVoice(kind,n.key);
       if(!this.hits.has(voice))this.hits.set(voice,percussion(this.ctx,voice));
       const hit=this.ctx.createBufferSource(),env=this.ctx.createGain();
       hit.track=t;hit.buffer=this.hits.get(voice);
@@ -170,7 +174,11 @@ export class Player {
   }
   schedule(){
     if(!this.playing)return;
-    if(this.beat>=this.duration){this.stop();return;}
+    if(this.beat>=this.duration){
+      if(this.set.patternMode)this.seek(0,true);
+      else this.stop();
+      return;
+    }
     // Schedule bounded windows. Start MIDI notes once, preserving sustained notes across windows.
     const from=this.cursor;
     if(from>this.beat+1.1/this.spb)return;
@@ -178,12 +186,27 @@ export class Player {
     if(to<=from)return;
     this.cursor=to;
     this.mixer.schedule(from,to,beat=>this.time(beat));
-    for(const t of this.set.tracks)for(const c of this.clips(t)){
+    for(const t of this.set.tracks)this.scheduleTrack(t,from,to,this.position);
+  }
+  scheduleTrack(t,from,to,playFrom){
+    for(const c of this.clips(t)){
       if(c.disabled || c.end<=from || c.start>=to)continue;
       if(c.kind==='audio'){
+        // A sliced drum recording is one hit per placement, even if its
+        // source is missing. Never retrigger the tail at a scheduler boundary.
+        if(t.drum && c.voice){
+          if(c.start>=from)this.note(t,{at:c.start,end:c.end,key:36,velocity:105},c.voice);
+          continue;
+        }
         for(const p of audioParts(c,from,to,this.spb))this.audio(t,c,p,this.token);
-      }else{
-        for(const n of noteParts(c,from,to,this.spb,this.position))this.note(t,n);
+      }else if(c.kind==='midi'){
+        for(const n of noteParts(c,from,to,this.spb,playFrom)){
+          const channel=this.channels.get(n.channel);
+          if(channel?.enabled===false)continue;
+          // A single FL pattern may contain a full kit and melodic voices.
+          const voice=channel?.voice || c.voice || (t.channels?.length>1?drumType(t.name):t.voice);
+          this.note(t,n,voice);
+        }
       }
     }
   }

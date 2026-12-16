@@ -26,23 +26,64 @@ function palette(n,old) {
 const {drumType}=require('./drums.mjs');
 function drums(name){return !!drumType(name);}
 
-function readSet(file, detail=false) {
+function readSet(file, detail=false,transfer=false) {
   const stat=fs.statSync(file);
   if(!stat.isFile() || stat.size>200*1024**2) throw Error('Set is too large or unavailable');
   let data=fs.readFileSync(file);
   if(data[0]===31 && data[1]===139) data=gunzipSync(data,{maxOutputLength:320*1024**2});
   const xml=data.toString('utf8');
   data=null;
-  return parseXML(xml,detail);
+  const parsed=parseXML(xml,detail,transfer);
+  // Session performance has no fixed order. Only project it onto a timeline
+  // when the user is converting a set with no Arrangement clips.
+  if(transfer && !parsed.clips && parsed.settings.session)return sessionArrangement(parseXML(xml,true,'scenes'));
+  return parsed;
+}
+
+function sessionArrangement(data){
+  const scenes=new Map();
+  for(const track of data.tracks)for(const clip of track.clips){
+    if(!scenes.has(clip.scene))scenes.set(clip.scene,[]);
+    scenes.get(clip.scene).push(clip);
+  }
+  let start=0;
+  data.locators=[];
+  for(const [index,clips] of [...scenes].sort(([a],[b])=>a-b)){
+    let length=0;
+    data.locators.push({time:start,name:data.settings.scenes[index]||'Scene '+(index+1)});
+    for(const clip of clips){
+      const duration=clip.end-clip.start;
+      const beats=duration>0?duration:data.barsize;
+      clip.start=start;clip.end=start+beats;
+      length=Math.max(length,beats);
+    }
+    const end=start+Math.ceil(length/data.barsize-1e-7)*data.barsize;
+    for(const clip of clips)if(clip.loop)clip.end=end;
+    start=end;
+  }
+  data.beats=start;
+  return data;
 }
 
 // Read only useful attributes. Opaque device state and automation curves are never executed.
-function parseXML(xml, detail=true) {
+function parseXML(xml, detail=true,transfer=false) {
   const parser=sax.parser(true,{strictEntities:true});
   const stack=[], tracks=[], locators=[], keys=new Map(), samples=new Set(), clipNames=new Set();
   const info={version:'',bpm:null,key:'',meter:'4/4',barsize:4,beats:0,
     counts:{audio:0,midi:0,group:0,return:0},notes:0,clips:0,disabled:0};
   let track,clip,plugin,lane,loc,scale,globalScale,root=false;
+  const scenes=transfer==='scenes';
+  let slot=-1;
+  if(transfer){
+    info.settings={session:0,takes:0,envelopes:0,expression:0,disabledNotes:0,transport:{}};
+    if(scenes)info.settings.scenes=[];
+    parser.ontext=s=>{
+      const field=stack.at(-1);
+      if(!ignore && plugin && ['ProcessorState','ControllerState','Buffer'].includes(field)){
+        plugin[field]=(plugin[field]||'')+s.replace(/\s/g,'');
+      }
+    };
+  }
   // Live may serialize track envelopes before the mixer that names their targets.
   let envelopes,targets,envelope,pointCount=0;
   let td=0,cd=0,pd=0,sd=0,ld=0,ignore=0;
@@ -52,12 +93,30 @@ function parseXML(xml, detail=true) {
     const depth=stack.length, parent=stack[depth-1], grand=stack[depth-2];
     if(depth>240) throw Error('Excessive XML nesting');
     stack.push(n);
+    if(transfer){
+      const x=info.settings;
+      if(n==='AudioClip'||n==='MidiClip'){
+        if(stack.includes('ClipSlotList')&&!stack.includes('FreezeSequencer'))x.session++;
+        if(stack.includes('TakeLanes'))x.takes++;
+      }
+      if(n==='AutomationEnvelope'||n==='ClipEnvelope')x.envelopes++;
+      if(n==='PerNoteEventList'||n==='MidiNoteEvent' && a.Probability!=null && a.Probability!=='1')x.expression++;
+      if(n==='MidiNoteEvent' && ['false','0'].includes(a.IsEnabled))x.disabledNotes++;
+      if(parent==='Transport' && a.Value!=null)x.transport[n]=str(a.Value);
+    }
     if(ignore) return;
     const v=a.Value;
     if(depth===0 && n==='Ableton') info.version=str(a.Creator).replace(/^Ableton Live\s*/i,'');
     if(depth===1 && parent==='Ableton' && n==='LiveSet') root=true;
     if(!root) return;
-    if(['ClipSlotList','ClipSlot','TakeLanes','FreezeSequencer','SourceContext','LastPresetRef','ParameterList','ModulationTargets','GroovePool','PostProcessFreezeClips'].includes(n)) {ignore=depth+1;return;}
+    if(!scenes && (n==='ClipSlotList'||n==='ClipSlot')){ignore=depth+1;return;}
+    if(scenes){
+      if(n==='ClipSlotList')slot=-1;
+      if(n==='ClipSlot'&&parent==='ClipSlotList')slot++;
+      if(n==='Scene'&&parent==='Scenes')info.settings.scenes.push('');
+      if(n==='Name'&&parent==='Scene'&&info.settings.scenes.length)info.settings.scenes[info.settings.scenes.length-1]=str(v);
+    }
+    if(['TakeLanes','FreezeSequencer','SourceContext','LastPresetRef','ParameterList','ModulationTargets','GroovePool','PostProcessFreezeClips'].includes(n)) {ignore=depth+1;return;}
     if(n==='AutomationEnvelopes' && (!detail || !track || depth!==td+1)){ignore=depth+1;return;}
     if(!track && Object.hasOwn(types,n) && (parent==='Tracks' || parent==='LiveSet')) {
       td=depth;
@@ -73,7 +132,7 @@ function parseXML(xml, detail=true) {
     if(track && detail && stack[td+1]==='AutomationEnvelopes'){
       if(n==='AutomationEnvelope')envelope={points:[]};
       if(n==='PointeeId' && parent==='EnvelopeTarget' && envelope)envelope.id=v;
-      if(n==='FloatEvent' && parent==='Events' && envelope && Number.isFinite(+a.Time) && Number.isFinite(+v)){
+      if((n==='FloatEvent'||(transfer && n==='EnumEvent')) && parent==='Events' && envelope && Number.isFinite(+a.Time) && Number.isFinite(+v)){
         if(++pointCount>1500000)throw Error('Too many automation points to preview');
         const point=[+a.Time,+v];
         const curve=[+a.CurveControl1X,+a.CurveControl1Y,+a.CurveControl2X,+a.CurveControl2Y];
@@ -107,7 +166,11 @@ function parseXML(xml, detail=true) {
       if(n==='UserName') track.user=str(v);
       if(n==='Annotation') track.annotation=str(v);
     }
-    if(detail && n==='AutomationTarget' && grand==='Mixer' && depth===td+4 && (parent==='Volume'||parent==='Pan')){
+    if(transfer && n==='Target' && /^(Audio|Midi)(Input|Output)Routing$/.test(parent) && depth===td+3){
+      track.routing??={};track.routing[parent]=str(v);
+    }
+    if(detail && n==='AutomationTarget' && grand==='Mixer' && depth===td+4 &&
+      (parent==='Volume'||parent==='Pan'||(transfer && ['Tempo','TimeSignature','Speaker'].includes(parent)))){
       targets[parent.toLowerCase()]=a.Id;
     }
     if(n==='Manual' && grand==='Mixer' && depth===td+4) {
@@ -129,6 +192,15 @@ function parseXML(xml, detail=true) {
       plugin={name:'',format:/^Au/.test(n)?'AU':'Plug-in'}; pd=depth;
     }
     if(plugin) {
+      if(transfer){
+        if(n==='DeviceType')plugin.deviceType=number(v);
+        if(n==='UniqueId')plugin.uniqueId=str(v);
+        if(parent==='Uid' && /^Fields\.[0-3]$/.test(n)){
+          plugin.uid??=[];plugin.uid[+n.at(-1)]=Number(v);
+        }
+        if(stack.includes('Branches')||stack.filter(x=>x==='Devices').length>1)plugin.nested=true;
+        if(n==='Manual'&&parent==='On'&&depth===pd+2)plugin.bypassed=!isTrue(v);
+      }
       if(/Vst3PluginInfo/i.test(n)) plugin.format='VST3';
       else if(/VstPluginInfo/i.test(n)) plugin.format='VST';
       else if(/AuPluginInfo|AuPreset|AudioUnit/i.test(n)) plugin.format='AU';
@@ -141,12 +213,13 @@ function parseXML(xml, detail=true) {
       if(n==='FileName' && v) plugin.file=str(v).split(/[\\/]/).pop().replace(/\.(vst3?|dll|component)$/i,'');
     }
     if(!clip && (n==='MidiClip'||n==='AudioClip')) {
-      if(!stack.includes('ArrangerAutomation') && !stack.includes('ArrangementClips')){ignore=depth+1;return;}
+      if(scenes ? !stack.includes('ClipSlotList') : !stack.includes('ArrangerAutomation') && !stack.includes('ArrangementClips')){ignore=depth+1;return;}
       if(stack.includes('Devices')){ignore=depth+1;return;}
       cd=depth;
       clip={kind:n==='AudioClip'?'audio':'midi',name:'',start:number(a.Time),end:0,
         color:-1,loopStart:0,loopEnd:0,offset:0,loop:false,warped:false,disabled:false,
         gain:1,coarse:0,fine:0,warp:[],notes:[],relative:'',absolute:''};
+      if(scenes)clip.scene=slot;
       return;
     }
     if(!clip) return;
@@ -158,6 +231,7 @@ function parseXML(xml, detail=true) {
         case 'Color':case 'ColorIndex': clip.color=palette(v,n==='ColorIndex');break;
         case 'Disabled': clip.disabled=isTrue(v);break;
         case 'IsWarped': clip.warped=isTrue(v);break;
+        case 'WarpMode': if(transfer)clip.warpMode=number(v);break;
         case 'PitchCoarse': clip.coarse=number(v);break;
         case 'PitchFine': clip.fine=number(v);break;
         case 'SampleVolume': clip.gain=number(v,1);break;

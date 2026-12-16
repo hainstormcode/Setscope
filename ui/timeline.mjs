@@ -6,6 +6,7 @@ import {icon} from './icons.mjs';
 import {findLocators} from './locators.mjs';
 import {barPosition,captionColor,clipColor,laneLayout,noteY,pitchAxis,timelineGrid} from './arrangement.mjs';
 import {bindScrub} from './scrub.mjs';
+import {flLabel,flLanes,flClip,flPosition} from './fl.mjs';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 function surface(canvas,w,h){
@@ -30,6 +31,10 @@ export class Timeline {
       this.zoomTo(wheelZoom(this.zoom,e.deltaY,e.deltaMode),x>=0 && x<sc.clientWidth?x:null);
     },{capture:true,passive:false});
     $('#labels').onwheel=e=>{e.preventDefault();sc.scrollTop+=e.deltaY;};
+    $('#labels').oncontextmenu=e=>{
+      if(!this.fl || !e.target.closest('.mute'))return;
+      e.preventDefault();e.target.closest('.track').querySelector('.solo').click();
+    };
     $('#labels').onclick=e=>{
       const row=e.target.closest('.track');if(!row)return;
       const t=this.set.tracks[+row.dataset.i];
@@ -56,7 +61,7 @@ export class Timeline {
     $('#readout').onclick=e=>{
       if(e.target.closest('.clearSelection')){this.picked=null;this.tick();this.labels();this.redraw();}
       else if(this.picked)this.trackInfo(this.picked);
-      else this.locations();
+      else if(!this.set?.patternMode)this.locations();
     };
     this.showCurves=true;
     $('#curves').onclick=()=>{
@@ -74,6 +79,7 @@ export class Timeline {
     };
   }
   load(set){
+    this.fl=set.format==='flp';
     this.set=set;this.picked=null;this.zoom=1;this.lastText=null;this.lastBeat=null;
     $('#curves').hidden=!set.tracks.some(t=>t.automation);
     this.axes=new Map();this.children=new Map();this.depths=new Map();
@@ -114,7 +120,8 @@ export class Timeline {
     const area=$('#area');
     // Scrollbars can change both dimensions when a zoom or resize causes overflow.
     for(let pass=0;pass<2;pass++){
-      this.lanes=laneLayout(this.set.tracks,this.sc.clientHeight,document.body.classList.contains('big'));
+      const large=document.body.classList.contains('big');
+      this.lanes=this.fl?flLanes(this.set.tracks,large):laneLayout(this.set.tracks,this.sc.clientHeight,large);
       const last=this.lanes.at(-1);
       area.style.height=(last?last.top+last.h:0)+'px';
       this.w=this.sc.clientWidth;
@@ -127,6 +134,7 @@ export class Timeline {
     $('#minus').disabled=this.zoom===1;$('#plus').disabled=this.zoom===128;
     $('#noClips').hidden=!!this.player.duration;
     $('#lanehead small').textContent=this.set.tracks.length+' lanes';
+    $('#needle').style.marginLeft=$('#startPoint').style.marginLeft=this.fl?this.sc.offsetLeft+'px':'';
     $('#needle').style.height=($('#ruler').offsetHeight+this.h)+'px';
     $('#overview').style.width=this.w+'px';
     if(redraw){this.labels();this.drawOverview();this.draw();}
@@ -135,6 +143,7 @@ export class Timeline {
     if(!this.set)return;
     const tracks=this.set.tracks;
     $('#labels>div').innerHTML=this.lanes.map(({track:t,h,index:i})=>{
+      if(this.fl)return flLabel(t,i,h,this.picked===t,audible(tracks,t));
       const c=color(t.color),type=({audio:'wave',midi:'keys',group:'group',return:'return',main:'volume'})[t.type];
       const name=t.name,depth=Math.min(4,this.depths.get(t));
       const pan=mixValue(t,'pan',this.beat),value=panLabel(pan);
@@ -198,7 +207,7 @@ export class Timeline {
     this.dialog(t.name,'<p>'+esc(t.type.toUpperCase())+' &nbsp; · &nbsp; '+clips.length+' clips'+(t.frozen?' · Frozen':'')+
       '</p>'+(t.annotation?'<p>'+esc(t.annotation)+'</p>':'')+
       '<strong>Plug-ins ('+t.plugins.length+')</strong><div class="group">'+(rows||'None')+'</div>'+
-      (t.devices.length?'<strong>Live devices</strong><div class="group">'+t.devices.map(d=>'<span class="chip">'+esc(d)+'</span>').join('')+'</div>':'')+
+      (t.devices.length?'<strong>'+(this.fl?'Channels':'Live devices')+'</strong><div class="group">'+t.devices.map(d=>'<span class="chip">'+esc(d)+'</span>').join('')+'</div>':'')+
       (extra.length?'<strong>Recordings</strong><p>'+[...new Set(extra.map(c=>esc((c.media<0?'Missing · ':'')+(c.relative||c.absolute||c.name))))].join('<br>')+'</p>':'')+
       (['group','return','main'].includes(t.type)?'<p>Group and main controls affect their child tracks. Return sends and effects are not rendered.</p>':''));
   }
@@ -206,9 +215,11 @@ export class Timeline {
     const set=this.set;
     if(!set)return;
     const list=set.locators;
-    if(!list.length)return this.dialog('Locators','<p>This set has no saved arrangement locators.</p>');
-    this.dialog('Locators · '+list.length,'<label class="search locatorSearch">'+icon('search')+
-      '<input id="locatorQuery" type="search" aria-label="Find a locator" placeholder="Find a locator" autocomplete="off">'+
+    const title=this.fl?'Markers':'Locators';
+    if(!list.length)return this.dialog(title,'<p>This project has no saved '+title.toLowerCase()+'.</p>');
+    const prompt=this.fl?'Find a marker':'Find a locator';
+    this.dialog(title+' · '+list.length,'<label class="search locatorSearch">'+icon('search')+
+      '<input id="locatorQuery" type="search" aria-label="'+prompt+'" placeholder="'+prompt+'" autocomplete="off">'+
       '<small id="matchCount" aria-live="polite"></small></label><div id="locatorList"></div>');
     const input=$('#locatorQuery'),results=$('#locatorList');
     input.value=query;
@@ -217,7 +228,7 @@ export class Timeline {
       $('#matchCount').textContent=hits.length+' of '+list.length;
       results.innerHTML=hits.map(({index,label,loc})=>
         '<button class="jump" data-i="'+index+'" aria-current="'+(index===current)+'"><b>'+timeText(loc.time*this.player.spb)+'</b><span>'+esc(label)+
-        '</span>'+icon('right',14)+'</button>').join('')||'<p>No matching locators. Try a different name.</p>';
+        '</span>'+icon('right',14)+'</button>').join('')||'<p>No matching '+title.toLowerCase()+'. Try a different name.</p>';
       results.scrollTop=0;
     };
     input.oninput=render;
@@ -237,7 +248,7 @@ export class Timeline {
     if(!this.set?.locators[i])return;
     const playing=this.player.playing;
     const l=this.set.locators[i];this.picked=null;
-    this.player.mark(l.time);
+    if(this.fl)this.player.seek(l.time);else this.player.mark(l.time);
     if(!playing){this.freeZoom=false;this.sc.scrollLeft=l.time*this.scale-this.w*.12;}
     this.tick();this.redraw();this.labels();$('#preview').focus({preventScroll:true});
   }
@@ -265,7 +276,7 @@ export class Timeline {
     const needle=$('#needle');
     needle.hidden=!this.player.duration || x<0 || x>this.w;
     needle.style.left=x+'px';
-    const position=barPosition(beat,this.set.barsize,this.set.meter);
+    const position=this.fl?flPosition(beat,this.set.barsize,this.set.ppq):barPosition(beat,this.set.barsize,this.set.meter);
     const clock=timeText(beat*this.player.spb);
     if($('#musical').textContent!==position)$('#musical').textContent=position;
     if($('#clock b').textContent!==clock)$('#clock b').textContent=clock;
@@ -280,13 +291,17 @@ export class Timeline {
     const readout=$('#readout');
     if(t) {
       readout.innerHTML=icon('plug',14)+'<b>'+esc(t.name)+'</b><span class="note">'+esc(t.plugins.map(p=>p.name).join(' · ')||'No plug-ins')+
-        '</span><button class="clearSelection">Back to locators</button>';
+        '</span><button class="clearSelection">Back to '+(this.fl?'Playlist':'locators')+'</button>';
+    }else if(this.fl){
+      readout.innerHTML=icon('flag',13)+'<b>'+esc(l?.name||this.set.arrangement)+'</b><span class="note">'+
+        (this.set.patternMode?'Pattern loop · L to return to song':'Read-only Playlist · L for pattern · Alt+P for picker')+
+        '</span><span>Space  Play / stop &nbsp; Ctrl+Space  Pause</span>';
     }else{
       readout.innerHTML=icon('flag',13)+'<b>'+esc(l?(l.name||'Locator '+(i+1)):'Arrangement')+
         '</b><span class="note">'+(l?'':this.set.locators.length?'Select a flag to jump to a section':'No saved locators')+
         '</span><span>Space  Play / pause</span>';
     }
-    readout.title=t?t.name:(l?.name||'Find locators (L)');
+    readout.title=t?t.name:(l?.name||(this.fl?'Find markers':'Find locators (L)'));
   }
   redraw(){if(this.frame)return;this.frame=requestAnimationFrame(()=>{this.frame=null;this.draw();});}
   drawOverview(){
@@ -320,7 +335,7 @@ export class Timeline {
       if(Math.floor(time/labelInterval)%2===0){
         ctx.fillStyle='#ffffff08';ctx.fillRect(x,0,Math.round((time+division)*s-left)-x,h);
       }
-      ctx.fillStyle=isBar?'#14151490':isBeat?'#15161665':'#15161638';
+      ctx.fillStyle=this.fl?(isBar?'#101c23':'#1b2b34'):(isBar?'#14151490':isBeat?'#15161665':'#15161638');
       ctx.fillRect(x,0,1,h);
       const height=label?18:isBar?12:isBeat?8:4;
       ruler.fillStyle=isBar?'#161715':'#ffffff52';
@@ -333,7 +348,7 @@ export class Timeline {
     $('#markers').innerHTML=this.set.locators.map((l,i,list)=>{
       const x=l.time*s-left,width=Math.min(400,((list[i+1]?.time??Infinity)-l.time)*s);
       if(x>w || x+width<0)return '';
-      const caption=l.name||'Locator '+(i+1);
+      const caption=l.name||(this.fl?'Marker ':'Locator ')+(i+1);
       return '<button class="marker '+(i===active?'current':'')+'" data-index="'+i+'" title="'+esc(caption)+
         '" style="left:'+x+'px;max-width:'+Math.max(3,width)+'px"><span class="textCut">'+esc(caption)+'</span></button>';
     }).join('');
@@ -342,7 +357,7 @@ export class Timeline {
       if(y>=h)break;
       if(y+th<=0)continue;
       if(t===this.picked){ctx.fillStyle='#ffffff18';ctx.fillRect(0,y,w,th);}
-      ctx.fillStyle='#262625';ctx.fillRect(0,y+th-1,w,1);
+      ctx.fillStyle=this.fl?'#16242b':'#262625';ctx.fillRect(0,y+th-1,w,1);
       const gain=audible(this.set.tracks,t)?1:.46;
       if(t.type==='group'){
         const rows=this.children.get(t)||[],dh=(th-4)/rows.length;
@@ -356,22 +371,27 @@ export class Timeline {
         if(c.start>=to || c.end<=from || c.end<=c.start)continue;
         const x=Math.round(c.start*s-left),bw=Math.max(1,Math.round(c.end*s-left)-x-1);
         const col=clipColor(c,t),header=th<30?4:th<44?11:14;
-        const cy=y+header+1,ch=th-header-3;
+        let cy=y+header+1,ch=th-header-3;
         ctx.save();ctx.beginPath();ctx.rect(x,y+1,bw,th-2);ctx.clip();
         ctx.globalAlpha=c.disabled?.24:gain;
-        ctx.fillStyle=col;ctx.fillRect(x,y+1,bw,th-2);
-        ctx.fillStyle='#e7e8e441';ctx.fillRect(x,cy,bw,ch);
-        ctx.fillStyle='#14141435';ctx.fillRect(x,cy-1,bw,1);
         const media=this.set.media[c.media];
-        if(bw>22 && header>=10){
-          const title=c.name || (c.relative||c.absolute||'').split(/[\\/]/).pop();
-          const missing=c.kind==='audio' && !media;
-          ctx.font=(header===11?'10':'11')+'px Arial, sans-serif';
-          ctx.fillStyle=captionColor(col);
-          ctx.fillText((missing?'Missing · ':'')+title,Math.max(x,0)+3,cy-2);
+        if(this.fl){
+          [cy,ch]=flClip(ctx,c,x,y+1,bw,th-2,left,s);
+          if(c.kind==='automation'){ctx.restore();continue;}
+        }else{
+          ctx.fillStyle=col;ctx.fillRect(x,y+1,bw,th-2);
+          ctx.fillStyle='#e7e8e441';ctx.fillRect(x,cy,bw,ch);
+          ctx.fillStyle='#14141435';ctx.fillRect(x,cy-1,bw,1);
+          if(bw>22 && header>=10){
+            const title=c.name || (c.relative||c.absolute||'').split(/[\\/]/).pop();
+            const missing=c.kind==='audio' && !media;
+            ctx.font=(header===11?'10':'11')+'px Arial, sans-serif';
+            ctx.fillStyle=captionColor(col);
+            ctx.fillText((missing?'Missing · ':'')+title,Math.max(x,0)+3,cy-2);
+          }
+          ctx.beginPath();ctx.rect(x,cy,bw,ch);ctx.clip();
+          ctx.fillStyle='#141514';
         }
-        ctx.beginPath();ctx.rect(x,cy,bw,ch);ctx.clip();
-        ctx.fillStyle='#141514';
         if(c.kind==='midi'){
           const axis=this.axes.get(t),noteHeight=clamp((ch-2)/(axis.span+1),1.15,3);
           for(const n of noteParts(c,from,to,p.spb)){

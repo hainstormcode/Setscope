@@ -1,6 +1,10 @@
 # Setscope third-party notices
 
-Setscope is an independent project browser. Ableton and Live are trademarks of their respective owners. This application is not affiliated with or endorsed by Ableton. Product names in the fictional examples identify the kind of metadata displayed. No plug-in software, presets, Ableton code, project files or sample packs are included.
+Setscope is an independent project browser. Ableton, Live and FL Studio are trademarks of their respective owners. This application is independent of Ableton and Image-Line. Product names in the fictional examples identify the kind of metadata displayed. No plug-in software, presets, DAW code, project files or sample packs are included.
+
+The FL reader uses an independent implementation of the binary format. Format references include the [FLP Playlist record descriptions](https://fileformats.org/audio/music-project/flp/fl26/playlist-items/) and [PyFLP format documentation](https://pyflp.readthedocs.io/). The [FL Studio keyboard reference](https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/basics_shortcuts.htm) informed the preview shortcuts.
+
+Conversion format references include the [FL wrapper event descriptions](https://fileformats.org/audio/music-project/flp/fl26/event-reference/plugins/), [PyFLP mixer fields](https://pyflp.readthedocs.io/en/latest/_modules/pyflp/mixer.html), [Live device layout notes](https://github.com/Ka1-S/LYNX-SHARE/blob/main/docs/analise/ALS_FORMAT.md) and [Live audio formats](https://help.ableton.com/hc/en-us/articles/211427589-Supported-Audio-File-Formats). The project writers are implemented in Setscope. No DAW templates are bundled.
 
 ## Runtime components
 

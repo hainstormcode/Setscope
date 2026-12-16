@@ -3,7 +3,9 @@ const {workerData:w,parentPort:port}=require('node:worker_threads');
 const path=require('node:path');
 const fs=require('node:fs');
 const {readSet,fileInfo}=require('./als.cjs');
+const {readFLP}=require('./flp.cjs');
 const {resolveMedia}=require('./media.cjs');
+const readProject=(file,detail=false)=>/\.flp$/i.test(file)?readFLP(file,detail):readSet(file,detail);
 
 function roots(){
   if(process.platform==='win32') {
@@ -37,7 +39,7 @@ function scan(){
       if(entry.isSymbolicLink())continue;
       const file=path.join(dir,entry.name);
       if(entry.isDirectory()) {pending.push(file); continue;}
-      if(!entry.isFile() || !/\.als$/i.test(entry.name) || entry.name.startsWith('._')) continue;
+      if(!entry.isFile() || !/\.(als|flp)$/i.test(entry.name) || entry.name.startsWith('._')) continue;
       const old=cache.get(file);cache.delete(file);
       let stat;
       try{stat=fs.statSync(file);} catch{stats.skipped++;continue;}
@@ -46,7 +48,7 @@ function scan(){
         continue;
       }
       const row=fileInfo(file,stat);
-      try{Object.assign(row,readSet(file));stats.parsed++;}
+      try{Object.assign(row,readProject(file));stats.parsed++;}
       catch(e){
         // Keep the last good metadata if a drive or access permission changed mid-scan.
         if(old && !old[2] && ['EACCES','EPERM','EIO','ENOENT','ENODEV'].includes(e.code)){
@@ -69,8 +71,15 @@ function scan(){
 }
 try{
   if(w.op==='scan') scan();
+  else if(w.op==='review'){
+    const {review,digest}=require('./conversion.cjs').plan(w.file);
+    port.postMessage({review,digest});
+  }else if(w.op==='convert'){
+    require('./conversion.cjs').convert(w.file,w.parent,w.digest)
+      .then(row=>port.postMessage(row),err=>port.postMessage({fatal:err.message}));
+  }
   else if(w.op==='detail') {
-    const result=resolveMedia(w.file,readSet(w.file,true));
+    const result=resolveMedia(w.file,readProject(w.file,true));
     port.postMessage(result);
     for(const [id,item] of result.media.entries()){
       try{const peaks=require('./media.cjs').peaks(item);if(peaks)port.postMessage({id,peaks});}catch{}

@@ -87,12 +87,13 @@ export function captionColor(hex){
   }
   return contrast.get(hex);
 }
-export function clipColor(clip,track){return color(clip.color>=0?clip.color:track.color);}
+export function clipColor(clip,track){return clip.tint||track.tint||color(clip.color>=0?clip.color:track.color);}
 
-export function miniature(rows,colors){
+export function miniature(rows,colors,palette){
+  const paint=i=>palette?.[i]||color(i);
   if(!rows?.length){
     const stripes=colors?.length?colors.slice(0,10):[-1];
-    return '<span class="swatches" aria-hidden="true">'+stripes.map(c=>'<i style="background:'+color(c)+'"></i>').join('')+'</span>';
+    return '<span class="swatches" aria-hidden="true">'+stripes.map(c=>'<i style="background:'+paint(c)+'"></i>').join('')+'</span>';
   }
   const h=20/rows.length;
   let markup='<svg class="mini" viewBox="0 0 64 20" aria-hidden="true" preserveAspectRatio="none">';
@@ -102,7 +103,7 @@ export function miniature(rows,colors){
       let end=start+1;
       while(end<row.length && row[end]===row[start])end++;
       const id=row.charCodeAt(start)-49;
-      if(id>=0)markup+='<rect x="'+start+'" y="'+y*h+'" width="'+(end-start)+'" height="'+(h-.45)+'" fill="'+color(id)+'"/>';
+      if(id>=0)markup+='<rect x="'+start+'" y="'+y*h+'" width="'+(end-start)+'" height="'+(h-.45)+'" fill="'+paint(id)+'"/>';
       start=end;
     }
   });

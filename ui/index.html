@@ -6,16 +6,34 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Setscope</title>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="fl.css">
+<link rel="stylesheet" href="library.css">
 <script src="app.mjs" type="module"></script>
 </head>
-<body>
+<body class="starting">
+<section id="welcome" aria-labelledby="startTitle">
+  <div class="brand"><img src="mark.svg" width="43" alt="">Setscope</div>
+  <div class="intro">
+    <div id="staves" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+    <h2 id="startTitle">Find your projects</h2>
+    <p id="startCopy">Scan your drives for Ableton Live and FL Studio projects. Each DAW you use gets its own tab.</p>
+    <div class="startActions">
+      <button class="primary" id="startScan"><i data-icon="scan"></i>Scan disks</button>
+      <button class="outline" id="startFolder"><i data-icon="folderPlus"></i>Choose folder</button>
+    </div>
+    <button id="tryDemo">Explore example sets <i data-icon="right"></i></button>
+  </div>
+  <small>Local scanning only &nbsp; · &nbsp; Original projects stay untouched</small>
+</section>
 <header id="top">
   <div class="brand"><img src="mark.svg" width="38" height="26" alt="">Setscope</div>
+  <nav id="daws" role="tablist" aria-label="Project library"></nav>
   <label class="search"><i data-icon="search"></i><input id="search" aria-label="Search sets, tracks, plug-ins and locators" placeholder="Search sets, tracks, plug-ins, locators…" type="search" autocomplete="off"><kbd id="shortcut">⌘ K</kbd></label>
   <div class="fill"></div>
   <button id="folder" class="outline" title="Scan a folder"><i data-icon="folderPlus"></i>Add folder</button>
-  <button id="scan" class="primary"><i data-icon="scan"></i>Scan disks</button>
+  <button id="scan" class="outline"><i data-icon="scan"></i>Scan disks</button>
   <button id="settings" class="icon" title="Settings and scan history"><i data-icon="settings"></i></button>
+  <button id="convert" class="primary"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 7h17l-4-4m5 14H4l4 4"/></svg>Convert project</button>
 </header>
 <div id="status" hidden><span class="busy"></span><b></b><span id="dir"></span><button id="cancel">Stop scan</button></div>
 <div id="shell">
@@ -51,7 +69,7 @@
         <button id="refresh" class="icon" title="Repeat the last scan"><i data-icon="refresh"></i></button>
         <button id="columns"><i data-icon="columns"></i>Columns<i data-icon="down"></i></button>
       </div>
-      <div id="grid" role="table" aria-label="Live sets" tabindex="0">
+      <div id="grid" role="table" aria-label="Music projects" tabindex="0">
         <div id="head" role="row"></div><div id="rows"></div>
       </div>
       <div id="empty" hidden><i data-icon="search"></i><b>No matching sets</b><span></span><button class="outline">Clear filters</button></div>
@@ -61,10 +79,18 @@
       <div id="details"></div>
       <section id="preview" tabindex="0" aria-label="Arrangement player">
         <div id="controls">
+          <button id="flMode" title="Switch between song and pattern (L)" hidden>SONG</button>
           <button id="play" class="icon" title="Play or pause (Space)"><i data-icon="play"></i></button>
           <button id="stop" class="icon" title="Stop playback"><i data-icon="stop"></i></button>
           <span id="musical" title="Bar · beat · sixteenth">1.1.1</span>
           <span id="clock"><b>0:00</b> / <span>0:00</span></span>
+          <div id="flTools" hidden>
+            <button id="flPickerToggle" class="icon" data-icon="layers" title="Picker panel (Alt+P)"></button>
+            <button id="flRack" class="icon" data-icon="columns" title="Channel rack (F6)"></button>
+            <button id="flPiano" class="icon" data-icon="keys" title="Piano roll (F7)"></button>
+            <button id="flMixer" class="icon" data-icon="volume" title="Preview mixer (F9)"></button>
+            <button id="flHelp" class="icon" data-icon="info" title="FL navigation shortcuts"></button>
+          </div>
           <div class="fill"></div>
           <button id="curves" aria-pressed="true" title="Show or hide automation lines. Audio stays automated."><i data-icon="automation"></i>Automation</button>
           <button id="locators" title="Find locators (L)"><i data-icon="flag"></i><span>Locators</span></button>
@@ -76,8 +102,16 @@
           <button id="expand" class="icon" title="Expand preview (F)"><i data-icon="expand"></i></button>
         </div>
         <div id="timeline" tabindex="-1">
+          <section id="flPicker" aria-label="Clip picker" hidden>
+            <div id="flTabs">
+              <button data-kind="midi" data-icon="keys" title="Patterns"></button>
+              <button data-kind="audio" data-icon="wave" title="Audio clips"></button>
+              <button data-kind="automation" data-icon="automation" title="Automation clips"></button>
+            </div>
+            <div id="flItems"></div>
+          </section>
           <div id="overview" title="Drag through the full song"><canvas></canvas><div id="viewport"></div><div id="miniStart" hidden></div><div id="miniNeedle"></div></div>
-          <div id="lanehead"><small></small><span class="mixKey"><b>Vol · dB</b><b>Pan</b></span></div>
+          <div id="lanehead"><div id="flTitle" hidden></div><small></small><span class="mixKey"><b>Vol · dB</b><b>Pan</b></span></div>
           <div id="ruler" title="Drag to move the playhead"><canvas></canvas><div id="markers"></div></div>
           <div id="labels"><div></div></div>
           <div id="scroll"><div id="area"></div></div>
@@ -92,6 +126,7 @@
 </div>
 <div id="popover" hidden></div>
 <dialog id="dialog"></dialog>
+<dialog id="conversion" aria-labelledby="conversionTitle"></dialog>
 <div id="toast" hidden></div>
 </body>
 </html>

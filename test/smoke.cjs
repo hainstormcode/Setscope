@@ -1,13 +1,35 @@
 'use strict';
-// Optional local smoke test on a desktop. Uses only an isolated example library.
+// Optional desktop smoke test. The app sets a temporary userData profile.
 module.exports=(win,app)=>{
-  const timer=setTimeout(()=>{console.error('Timed out');app.exit(1);},20000);
-  win.webContents.on('console-message',(_event,details)=>{if(details.level==='error')console.error(details.message);});
+  const fs=require('node:fs'),path=require('node:path');
+  const target=fs.mkdtempSync(path.join(app.getPath('userData'),'conversion-'));
+  function finish(code){
+    clearTimeout(timer);
+    // Keep the converted projects available for both catalog checks.
+    fs.rmSync(target,{recursive:true,force:true,maxRetries:3});
+    app.exit(code);
+  }
+  const timer=setTimeout(()=>{console.error('Timed out');finish(1);},90000);
+  win.webContents.on('console-message',event=>{if(event.level==='error')console.error(event.message);});
   win.webContents.once('did-finish-load',async()=>{
     try{
+      const {dialog}=require('electron'),previous=dialog.showOpenDialog;
+      dialog.showOpenDialog=async()=>({canceled:false,filePaths:[app.getPath('userData')]});
+      if(process.env.SETSCOPE_SHOTS){
+        await new Promise(r=>setTimeout(r,300));
+        fs.writeFileSync(path.join(process.env.SETSCOPE_SHOTS,'welcome.png'),(await win.webContents.capturePage()).toPNG());
+      }
       const report=await win.webContents.executeJavaScript(`(async()=>{
         const $=s=>document.querySelector(s), all=s=>Array.from(document.querySelectorAll(s));
         const expect=(ok,reason)=>{if(!ok)throw Error(reason);};
+        for(let i=0;i<120&&!$('#refresh').disabled;i++)await new Promise(r=>setTimeout(r,40));
+        expect($('#welcome').offsetHeight && !$('#shell').offsetHeight,'Scan-first library');
+        expect($('#startTitle').scrollWidth<=$('#startTitle').clientWidth,'Start title clipped');
+        $('#startFolder').click();
+        for(let i=0;i<120&&$('#startTitle').textContent!=='No projects found';i++)await new Promise(r=>setTimeout(r,40));
+        expect($('#startTitle').textContent==='No projects found' && !$('#top').offsetHeight,'Empty scan prompt');
+        $('#toast').hidden=true;
+        $('#tryDemo').click();
         for(let i=0;i<120&&!$('.marker');i++)await new Promise(r=>setTimeout(r,40));
         expect(all('.row').length===8 && all('.track').length===10,'Demo loading');
         expect(!$('#midi') && !$('#view') && !$('#showAll'),'Arrangement-only controls');
@@ -75,7 +97,14 @@ module.exports=(win,app)=>{
         mix.close();
         return 'Desktop smoke test passed';
       })()`,true);
-      console.log(report);clearTimeout(timer);app.exit(0);
-    }catch(e){console.error(e);app.exit(1);}
+      dialog.showOpenDialog=previous;
+      console.log(report);
+      if(process.env.SETSCOPE_WAPROD)await require('./fl-smoke.cjs')(win,process.env.SETSCOPE_WAPROD,target);
+      if(process.env.SETSCOPE_LIVE_DEMOS){
+        const result=await require('./live-smoke.cjs')(win,process.env.SETSCOPE_LIVE_DEMOS,target);
+        if(!result.recordingTested)throw Error('Could not test Live demo vocal');
+      }
+      finish(0);
+    }catch(e){console.error(e);finish(1);}
   });
 };

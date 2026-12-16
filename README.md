@@ -2,7 +2,7 @@
 
 Setscope is an app designed to solve the issue of "shoot...which project file was this song again?", by letting you filter by things such as which plugins are in the project, bpm range, number of tracks, and much more (pretty much anything about the file). It also has an entire engine for super quickly seeing an interactive rendering of what the project looks and sounds like, with lightweight synthesis that gives you a demo of any song on your hard drive, loaded in the blink of an eye!
 
-More specifically, it is an offline, read-only explorer and sketch player for Ableton Live Sets on macOS and Windows.
+Setscope is an offline explorer, read-only sketch player and project converter for Ableton Live Sets (`.als`) and FL Studio projects (`.flp`) on macOS and Windows.
 
 ## Start here
 
@@ -10,15 +10,59 @@ More specifically, it is an offline, read-only explorer and sketch player for Ab
 - **Windows x64** — Extract the entire archive and run Setscope.exe in the extracted directory. Keep its resources and DLLs together.
 - These development builds have no publisher certificate. macOS builds are ad-hoc signed and are not notarized. Windows is unsigned. Operating systems may block an unverified build.
 
-First launch shows a clearly labeled example library with original synthesized sounds. Choose **Add folder** to index one or more folders, or **Scan disks** for all mounted, accessible volumes on macOS or all accessible drive letters on Windows. It can take a while. Stop keeps the sets already indexed. Refresh repeats the most recent completed scan. Settings shows skipped paths and can switch between examples and your index.
+An empty library opens with a full-window scan prompt. Choose **Scan disks** for mounted, accessible volumes on macOS or accessible drive letters on Windows. **Choose folder** limits the scan to selected folders. **Explore example sets** opens a separate synthesized demo library. Stop keeps projects already indexed. Refresh repeats the most recent completed scan.
 
-**Read-only projects.** The scanner reads metadata and compressed XML. The preview reads referenced media. Neither writes, saves, launches, moves, deletes, renames, nor tags Live Sets or recordings. Reveal selects the file in Finder or Explorer. The app stores its own SQLite index, favorites, preview dates and interface preferences in the user's application data directory, separate from music folders. Clearing the index affects only the local catalog. Filesystem reads may update OS access timestamps and can cause online-only files to download. Symbolic links, unavailable folders and selected duplicate or virtual system mounts are skipped. Permissions determine what is readable.
+The top bar shows a tab for each project format found in your index. Each tab has its own list, favorites, backups and search results. Use **Add folder** to expand the index. Settings shows skipped paths and switches between the examples and your library.
 
-## Recognize an arrangement
+**Source projects stay read-only.** Scanning reads project metadata and preview reads referenced media. Only an explicit conversion writes a new project folder. Reveal selects the file in Finder or Explorer. The app stores its SQLite index, favorites, preview dates and preferences in the user's application data directory. Clearing the index affects only the local catalog. Reads may update access timestamps and download online-only files. The scanner skips symbolic links, unavailable folders and some duplicate or virtual system mounts.
+
+## Convert a project
+
+1. Select a project and click **Convert project** in the top right. If both DAWs are visible, drag a project row onto the other tab to open the same review. The button also works when you have files from only one DAW.
+2. Check the source, destination, clip counts and conversion warnings. Scroll the report to see the affected instruments and recordings. **Choose another file** can select a project from outside the index. Cancel leaves the original and the library unchanged.
+3. Choose **Convert to Ableton Live** or **Convert to FL Studio**, then choose a parent folder. Setscope creates a new folder and adds a number if the name is taken. It checks the exported clip count, indexes the new copy and opens its tab. **Reveal file** opens its location.
+4. Open the copy in the destination DAW and check playback. Share the entire folder so recordings and presets travel with the project. Review assets, embedded file paths and rights to samples before sharing. Only open trusted projects and presets. Setscope does not load plug-ins, but the receiving DAW may.
+
+### What transfers
+
+| Project feature | Conversion behavior |
+| --- | --- |
+| Arrangement | Track order, names, approximate colors, clip placement and mute states, notes, velocities, markers, initial tempo and meter. FL Playlist overlaps and multiple rack instruments can require extra Live tracks. FL exports use 960 ticks per beat. |
+| Patterns and scenes | Placed patterns and loops become independent clips. A pattern-only FLP is arranged in pattern order. For a Session-only Live Set each scene starts at a marker and lasts for its longest clip rounded up to a bar. When a Live arrangement exists, it takes precedence over Session clips. |
+| Audio | Copies available recordings. FL stretch lengths become linear Live warp markers when sample duration is known. Live warped, pitched or looping PCM clips become timed WAVs using the preview stretcher. The original samples and warp maps are retained separately. The render is limited to two channels and can sound different. Compressed clips may lose pitch or timing changes. |
+| Plug-ins | Compatible VST3 processor and controller data are embedded and saved as separate `.vstpreset` files. Use matching plug-in versions and sample libraries. Import the preset manually if needed. Unsupported devices, bypassed or nested processors and some shared mixer effects need rebuilding. Available raw state is kept as recovery data in `.bin` files. Unassigned MIDI needs an instrument in the destination. |
+| Mix and settings | Static levels and pan are approximate. Check automation, key, changes of tempo or meter, fades, groups, sends, sidechains, expression, tuning, swing, Session actions and host-specific processing manually. The review and `Conversion.json` record limitations and available settings. |
+
+Conversion targets Live 12 and a modern FL Studio reader. The Windows checks used Live 12 Standard and FL Studio 2026 Trial. The original DAW project remains the authoritative copy. Up to 500 FL Playlist lanes, 999 FL patterns, 4,096 FL channels and 32 GiB of exported audio are supported. On failure an incomplete new folder may remain, with no change to the source.
+
+## Preview an FL Studio project
+
+Extract a zipped project with its samples first. Scan the folder containing the FLP and select the **FL Studio** tab. FL rows have an orange FL badge. Search includes channel names, pattern placements, markers and plug-ins. Click the badge or row to preview the project. FL Studio and its plug-ins can stay closed.
+
+The Playlist shows the saved active arrangement with track headers on the left, saved colors, empty rows between clips, note patterns, recordings, automation shapes and markers. Click a clip to select its source in the picker. Choose a source in the picker to find its first placement. Use **PAT** to audition the selected pattern on its own, including notes outside the visible trims. A pattern-only project starts in PAT. **SONG** returns to the arrangement.
+
+| Shortcut | FL preview action |
+| --- | --- |
+| Space / Ctrl+Space | Play or stop at the start point / pause or resume in place |
+| L / Alt+P | Switch SONG and PAT / show or hide the clip picker |
+| Home / Numpad * or / | Return to the beginning / step forward or back a bar |
+| Alt + Numpad * or / | Next or previous marker |
+| Numpad + or − | Select the next or previous pattern |
+| Enter / Esc | Expand or restore the Playlist / dismiss a panel or leave expanded view |
+| Ctrl+Enter / F5 | Focus the Playlist / return to the Playlist |
+| F6 / F7 / F9 / F11 | Channel rack / selected pattern piano roll / preview mixer / project details |
+| PgUp or PgDn / Ctrl+wheel | Zoom at the playhead / zoom at the pointer |
+| Shift+1 through 3 / Shift+4 / Shift+5 | Zoom presets / fit the song / zoom to the picked clip |
+
+Click a green lane light to mute, or right-click to solo. The drum button switches matching MIDI between percussion and sawtooth. On a named drum audio lane it switches between one synthesized hit per placement and the source recording. A missing drum sample can still trigger a synthesized hit. Other audio clips use available recordings. Click a track name for channels, plug-ins and recording paths. All playback changes are temporary.
+
+The FL preview uses the saved tempo, Playlist positions and trims, track and channel mute states, and approximate levels. It reads common 32-, 60-, 80- and 88-byte Playlist records. It does not run plug-ins, emulate the FL mixer, apply automation, reproduce pitch slides or time stretching, or follow tempo and meter changes. Automation curves are visual approximations. One long drum loop produces one synthetic hit by default, so switch to the recording for the full rhythm. WavPack (`.wv`) and missing recordings can be silent. Pattern-only projects have no Playlist length in the library.
+
+## Recognize a Live arrangement
 
 The miniature next to each set shows the saved clip colors and positions. Refresh the index once for thumbnails of previously indexed sets. A set without clips shows its track colors. The overview strip above the ruler shows the whole song while you zoom. The clip lanes use saved track heights as a guide, with limits for readability. Track names and mixer buttons sit on the right. MIDI clips on the same track share one vertical pitch scale across the arrangement. The same pitch stays at the same height when you zoom or scroll.
 
-## Find and audition
+## Find and audition Live Sets
 
 - Enable the **Locators** column to sort by marker count. Search for a section name, then click the flag beside the project name to jump directly to the match. If several sections match, choose one from the list. **L** opens locator search for the selected set. **Enter** jumps to the first result.
 - On a disconnected drive, reconnect it and choose **Retry preview**. Refresh keeps the cached information and favorites for folders it cannot read. It removes missing files from the index only after it can list their containing folder.
@@ -36,6 +80,8 @@ The miniature next to each set shows the saved clip colors and positions. Refres
 ## Developer setup
 
 Use Node.js 24.9 or newer and npm. Install with `npm install`, run `npm start`, and use `npm test` for automated tests. `npm run smoke` exercises the desktop example library in a temporary profile on a machine with a graphical session.
+
+Optional real-file checks use local files that are never bundled. Set `SETSCOPE_WAPROD` to the extracted directory containing `BABY DON_T HURT ME WITHOUT VOCALS.flp` and its same-named audio folder. Set `SETSCOPE_LIVE_DEMOS` to the Live 12 Core Library's `Lessons/Demo Songs` directory containing the Standard demo. Run `npm run smoke` with either or both variables. These checks cover playback, project indexing, detected tabs, conversion review, temporary exports and reopening the copies. The FL check also verifies the original file hash and seven transferred VST3 state hashes.
 
 The source is split between the Electron main process and isolated preload bridge, the parser, media reader, scan worker and catalog in src, and the static renderer and Web Audio transport in ui. It does not start a web server.
 

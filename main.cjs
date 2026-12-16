@@ -3,6 +3,7 @@ const {app,BrowserWindow,dialog,ipcMain,shell,Menu,session}=require('electron');
 const path=require('node:path');
 const {pathToFileURL}=require('node:url');
 const fs=require('node:fs');
+const {randomUUID}=require('node:crypto');
 const {Worker}=require('node:worker_threads');
 const Catalog=require('./src/catalog.cjs');
 const {readWindow}=require('./src/media.cjs');
@@ -19,7 +20,7 @@ function handle(name,fn){
   });
 }
 function check(file){
-  if(typeof file!=='string' || !/\.als$/i.test(file) || !db.known.get(file)) throw Error('Set is not indexed');
+  if(typeof file!=='string' || !/\.(als|flp)$/i.test(file) || !db.known.get(file)) throw Error('Project is not indexed');
 }
 function stopScan(){
   if(scanner)scanner.terminate();
@@ -68,6 +69,14 @@ function detail(file){
     });
   });
 }
+function conversionJob(options){
+  return new Promise((resolve,reject)=>{
+    const job=new Worker(worker,{workerData:options});
+    job.once('message',msg=>msg.fatal?reject(Error(msg.fatal)):resolve(msg));
+    job.once('error',reject);
+    job.once('exit',()=>reject(Error('Conversion stopped unexpectedly.')));
+  });
+}
 function setup(){
   db=new Catalog(path.join(app.getPath('userData'),'catalog-v1.sqlite'));
   session.defaultSession.setPermissionRequestHandler((_wc,_p,cb)=>cb(false));
@@ -86,6 +95,34 @@ function setup(){
   });
   handle('stopScan',stopScan);
   handle('detail',detail);
+  let pending,busy=false;
+  handle('review',async file=>{
+    if(busy)throw Error('A conversion is in progress.');
+    if(file)check(file);
+    else{
+      const pick=await dialog.showOpenDialog(win,{title:'Choose a source project',properties:['openFile'],
+        filters:[{name:'Live sets and FL Studio projects',extensions:['als','flp']}]});
+      if(pick.canceled)return null;
+      file=pick.filePaths[0];
+    }
+    const {review,digest}=await conversionJob({op:'review',file});
+    const token=randomUUID();
+    pending={file,digest,token};
+    return {...review,token};
+  });
+  handle('convert',async token=>{
+    if(busy || !pending || pending.token!==token)throw Error('Review the source project again.');
+    busy=true;
+    try{
+      const pick=await dialog.showOpenDialog(win,{title:'Choose a folder for the project copy',properties:['openDirectory','createDirectory']});
+      if(pick.canceled)return null;
+      const {file,digest}=pending;
+      pending=null;
+      const row=await conversionJob({op:'convert',file,digest,parent:pick.filePaths[0]});
+      db.batch([row],[]);
+      return row;
+    }finally{busy=false;}
+  });
   handle('audio',(rev,id,start,count)=>{
     if(rev!==revision || !Number.isInteger(id))throw Error('Set changed');
     return readWindow(media[id],start,count);

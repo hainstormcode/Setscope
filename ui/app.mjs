@@ -2,10 +2,12 @@ import {inMode,transportKey} from './controls.mjs';
 import {icon} from './icons.mjs';
 import {Player} from './player.mjs';
 import {Timeline} from './timeline.mjs';
+import {FLPlaylist} from './fl.mjs';
 import {libraryMatches} from './locators.mjs';
 import {examples} from './examples.mjs';
 import {clamp,timeText} from './timing.mjs';
 import {miniature} from './arrangement.mjs';
+import {conversion,formats} from './convert.mjs';
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const api=window.setscope;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
@@ -16,9 +18,9 @@ const displayBpm=r=>r.bpm?String(Math.round(r.bpm*100)/100):'—';
 const seconds=r=>(r.beats||0)*60/(r.bpm||120);
 const opened=r=>r.opened || r.accessed;
 const cols=[
-  ['name','Live Set',260],['bpm','BPM',62],['trackCount','Tracks',61],['instances','Plug-ins',70],
+  ['name','Project',260],['bpm','BPM',62],['trackCount','Tracks',61],['instances','Plug-ins',70],
   ['key','Key',102],['modified','Modified',119],['created','Created',119],['opened','Opened',119],
-  ['folder','Folder',147],['length','Length',73],['version','Live',70],['meter','Meter',64],['clips','Clips',58],
+  ['folder','Folder',147],['length','Length',73],['version','Version',82],['meter','Meter',64],['clips','Clips',58],
   ['notes','Notes',69],['locatorCount','Locators',78],['bytes','Size',78],['dir','Full folder path',340]
 ];
 let visible=JSON.parse(localStorage.getItem('columns')||'null')||cols.slice(0,9).map(c=>c[0]);
@@ -26,6 +28,71 @@ let allRows=[],real=new Map(),filtered=[],mode='all',sort='modified',direction=-
     demo=false,lastScan,serial=0,examplesData=null,toastId,loading=false,raf,platform,pluginCounts=new Map(),scanTimer;
 const player=new Player(()=>updatePlayer(),(name,reason)=>notify('Audio unavailable · '+name+' · '+reason));
 const timeline=new Timeline(player,dialog);
+const fl=new FLPlaylist(timeline,loadPlayer);
+const format=r=>r.format||r.file.split('.').pop().toLowerCase();
+let daw=localStorage.getItem('daw');
+const review=conversion(api,esc,row=>{
+  real.set(row.file,row);
+  switchTab(format(row),row);
+});
+$('#convert').onclick=()=>review(active?.example?null:active?.file);
+let dragged;
+$('#rows').ondragstart=e=>{
+  const row=e.target.closest('.row');
+  if(!row || demo)return e.preventDefault();
+  dragged=filtered[+row.dataset.i];
+  e.dataTransfer.setData('application/x-setscope','project');
+  e.dataTransfer.effectAllowed='copy';
+  $('#daws').classList.add('dragging');
+};
+function endDrag(){
+  dragged=null;
+  $('#daws').classList.remove('dragging');
+  for(const b of $$('#daws button'))b.classList.remove('over');
+}
+window.addEventListener('dragend',endDrag);
+function switchTab(key,row){
+  daw=key;
+  localStorage.setItem('daw',daw);
+  setData(false,row);
+}
+for(const [key,label] of Object.entries(formats)){
+  const tab=document.createElement('button');
+  tab.dataset.daw=key;tab.setAttribute('role','tab');
+  tab.setAttribute('aria-controls','shell');tab.textContent=label;
+  tab.title='Drop a project here to convert to '+label;
+  tab.onclick=()=>{if(key!==daw)switchTab(key);};
+  tab.onkeydown=e=>{
+    if(e.key==='ArrowRight'||e.key==='ArrowLeft'){
+      const list=$$('#daws button:not([hidden])');
+      const next=list[(list.indexOf(tab)+(e.key==='ArrowRight'?1:-1)+list.length)%list.length];
+      e.preventDefault();next.click();next.focus();
+    }
+  };
+  tab.ondragover=e=>{
+    if(!dragged || key===format(dragged))return;
+    e.preventDefault();e.dataTransfer.dropEffect='copy';tab.classList.add('over');
+  };
+  tab.ondragleave=()=>tab.classList.remove('over');
+  tab.ondrop=e=>{
+    e.preventDefault();
+    if(dragged && key!==format(dragged))review(dragged.file);
+    endDrag();
+  };
+  $('#daws').append(tab);
+}
+function scope(){
+  const rows=[...real.values()],found=new Set(rows.map(format));
+  document.body.classList.toggle('starting',!demo&&!rows.length);
+  if(!demo && !found.has(daw))daw=Object.keys(formats).find(k=>found.has(k));
+  for(const b of $$('#daws button')){
+    const key=b.dataset.daw;
+    b.hidden=demo||!found.has(key);
+    b.setAttribute('aria-selected',String(key===daw));b.tabIndex=key===daw?0:-1;
+  }
+  allRows=demo?examplesData:rows.filter(r=>format(r)===daw);
+  $('#source span').textContent=demo?'Example library':real.size.toLocaleString()+(real.size===1?' set indexed':' sets indexed');
+}
 for(const e of $$('[data-icon]'))e.innerHTML=icon(e.dataset.icon);
 function notify(message) {
   clearTimeout(toastId);const el=$('#toast');el.textContent=message;el.hidden=false;
@@ -89,7 +156,7 @@ function renderPlugins(){
     '<label title="'+esc(p)+'"><input type="checkbox" value="'+esc(p)+'" '+(chosen.has(p)?'checked':'')+'><span>'+esc(p)+'</span><small>'+pluginCounts.get(p)+'</small></label>').join('')||'<small>No plug-ins found</small>';
 }
 function searchString(r){
-  return [r.name,r.dir,r.version,r.key,r.bpm,...(r.trackNames||[]),...(r.plugins||[]),...(r.devices||[]),...(r.samples||[]),...(r.clipNames||[]),
+  return [r.name,r.dir,format(r)==='flp'?'FL Studio FLP':'Ableton Live ALS',r.version,r.key,r.bpm,...(r.trackNames||[]),...(r.plugins||[]),...(r.devices||[]),...(r.samples||[]),...(r.clipNames||[]),
     ...(r.locators||[]).map(l=>l.name)].join(' ').toLowerCase();
 }
 function range(v,min,max){
@@ -119,7 +186,7 @@ function filter(keepScroll=false){
   $('#empty').hidden=!!filtered.length;
   const noBackups=mode==='backup' && !allRows.some(r=>r.backup);
   $('#empty b').textContent=noBackups?'No backup sets':'No matching sets';
-  $('#empty span').textContent=noBackups?'Sets in Ableton Backup folders appear here.':!real.size&&!demo?'Scan disks or add a folder to get started.':'Try a broader search or fewer filters.';
+  $('#empty span').textContent=noBackups?'Projects in Backup folders appear here.':!real.size&&!demo?'Scan disks or add a folder to get started.':'Try a broader search or fewer filters.';
   $('#empty button').textContent=noBackups && (real.size || demo)?'Show all sets':!real.size&&!demo?'Scan disks':'Clear filters';
   if(!keepScroll)$('#grid').scrollTop=0;
   drawRows();
@@ -152,7 +219,7 @@ for(const id of ['all','any'])$('#'+id).onclick=()=>{
 };
 const thumbnails=new WeakMap();
 function thumb(r){
-  if(!thumbnails.has(r))thumbnails.set(r,miniature(r.overview,r.colors));
+  if(!thumbnails.has(r))thumbnails.set(r,miniature(r.overview,r.colors,r.palette));
   return thumbnails.get(r);
 }
 function rowHeight(){return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--row'));}
@@ -164,7 +231,7 @@ function drawRows(){
   const show=cols.filter(c=>visible.includes(c[0]));
   for(let i=start;i<Math.min(filtered.length,start+Math.ceil(grid.clientHeight/rh)+10);i++){
     const r=filtered[i],picked=active?.file===r.file;
-    html+='<div class="row '+(picked?'selected':'')+'" style="top:'+i*rh+'px" data-i="'+i+'" role="row" aria-selected="'+picked+'"><button title="Favorite" class="star '+(r.favorite?'active':'')+'">'+icon('star',15)+'</button>';
+    html+='<div draggable="'+!demo+'" class="row '+(picked?'selected':'')+'" style="top:'+i*rh+'px" data-i="'+i+'" role="row" aria-selected="'+picked+'"><button title="Favorite" class="star '+(r.favorite?'active':'')+'">'+icon('star',15)+'</button>';
     for(const [key] of show){
       let text=r[key]??'—',title=text;
       if(key==='name'){
@@ -176,7 +243,8 @@ function drawRows(){
           const hint=hits.length>1?'Show matching locators':'Jump to '+first.label+' · '+label;
           jump='<button class="locatorHit" title="'+esc(hint)+'" aria-label="'+esc(hint)+'">'+icon('flag',12)+label+'</button>';
         }
-        html+='<span class="name" title="'+esc(r.file)+'">'+(r.error?icon('alert'):thumb(r))+'<b>'+esc(r.name)+'</b>'+jump+'</span>';continue;
+        const badge=format(r)==='flp'?'<small class="flBadge">FL</small>':'';
+        html+='<span class="name" title="'+esc(r.file)+'">'+(r.error?icon('alert'):thumb(r))+badge+'<b>'+esc(r.name)+'</b>'+jump+'</span>';continue;
       }
       if(key==='folder'){html+='<span class="dir" title="'+esc(r.dir)+'">'+icon('folder',14)+esc(r.folder)+'</span>';continue;}
       if(['modified','created','opened'].includes(key)){
@@ -209,6 +277,7 @@ $('#rows').onclick=async e=>{
   const query=$('#search').value;
   if(active!==r || !details)await select(r);
   if(active!==r || !details || $('#search').value!==query)return;
+  if(timeline.set.patternMode)fl.song();
   const match=libraryMatches(details.locators,query);
   if(!match)return notify('The saved locators changed. Refresh the index to update these results.');
   if(match.hits.length===1)timeline.go(match.hits[0].index);
@@ -242,7 +311,7 @@ async function select(r,retry=false){
     details=d;
     $('#message').hidden=true;
     $('#details').inert=false;$('#preview').inert=false;
-    describe();loadPlayer();drawRows();
+    describe();fl.load(d);drawRows();
     $('[data-mode="recent"] span').textContent=allRows.filter(e=>inMode(e,'recent')).length;
   }catch(e){
     if(n!==serial)return;
@@ -253,25 +322,30 @@ async function select(r,retry=false){
 }
 function describe(){
   const d=details,r=active;
+  const isFL=d.format==='flp';
+  const counts=isFL?[d.patternCount+' patterns',d.counts.audio+' audio lanes',d.counts.automation+' automation']:
+    ['audio','midi','group','return'].map(k=>d.counts[k]+' '+(k==='midi'?'MIDI':k));
   const chips=d.plugins.slice(0,6).map(esc).join('  /  ');
   $('#details').innerHTML='<div class="title"><h2 title="'+esc(r.name)+'">'+esc(r.name)+'</h2>'+
-    '<span class="metric">'+displayBpm(d)+' BPM</span><span class="metric" title="'+esc(d.keySource)+'">'+esc(d.key||'No key')+'</span><span class="metric optional">'+d.meter+'</span><span class="metric">'+timeText(seconds(d))+'</span><div class="fill"></div>'+
+    '<span class="metric">'+displayBpm(d)+' BPM</span><span class="metric" title="'+esc(isFL?d.version:d.keySource)+'">'+(isFL?'FL Studio':esc(d.key||'No key'))+'</span><span class="metric optional">'+d.meter+'</span><span class="metric">'+timeText(seconds(d))+'</span><div class="fill"></div>'+
     '<button id="about">'+icon('info')+' Details</button>'+(!r.example?'<button class="outline" id="reveal">'+icon('folder')+' Reveal</button>':'')+'</div>'+
-    '<div class="infoLine"><strong>'+d.trackCount+' tracks</strong>'+['audio','midi','group','return'].map(k=>'<span class="kind">'+d.counts[k]+' '+(k==='midi'?'MIDI':k)+'</span>').join('')+
+    '<div class="infoLine"><strong>'+d.trackCount+' tracks</strong>'+counts.map(s=>'<span class="kind">'+s+'</span>').join('')+
     '<strong class="pluginsLabel">'+d.plugins.length+' plug-ins</strong><div class="chips">'+chips+'</div>'+
     (d.missing.length?'<button class="warn" id="missing">'+icon('alert',14)+d.missing.length+' missing audio</button>':'')+'</div>';
   if($('#reveal'))$('#reveal').onclick=()=>api.reveal(r.file);
   if($('#missing'))$('#missing').onclick=()=>dialog('Unavailable audio','<p>These references could not be played. The other tracks are still available.</p><p>'+d.missing.map(esc).join('<br>')+'</p>');
-  $('#about').onclick=()=>dialog(r.name,'<p>'+esc(r.file)+'</p><p><strong>Live '+esc(d.version||'version unknown')+'</strong> · '+size(r.bytes)+' · '+d.meter+' · '+esc(d.keySource)+'</p>'+
+  $('#about').onclick=()=>dialog(r.name,'<p>'+esc(r.file)+'</p><p><strong>'+(isFL?'FL Studio ':'Live ')+esc(d.version||'version unknown')+'</strong> · '+size(r.bytes)+' · '+d.meter+' · '+esc(isFL?d.arrangement:d.keySource)+'</p>'+
     '<p>'+d.clips+' arrangement clips · '+d.notes.toLocaleString()+' MIDI notes<br>'+d.locators.length+' locators · '+d.media.length+' available samples · '+d.missing.length+' missing</p>'+
     '<p>Created &nbsp; '+fullDate(r.created)+'<br>Modified &nbsp; '+fullDate(r.modified)+'<br>Last preview &nbsp; '+fullDate(r.opened)+'<br>File access at indexing &nbsp; '+fullDate(r.accessed)+'</p>'+
     '<strong>'+d.plugins.length+' unique plug-ins · '+d.instances+' instances</strong><div class="group">'+d.plugins.map(p=>'<span class="chip">'+esc(p)+'</span>').join('')+'</div>'+
-    '<strong>Live devices</strong><p>'+esc(d.devices.join(', ')||'None')+'</p>');
+    '<strong>'+(isFL?'Channel rack':'Live devices')+'</strong><p>'+esc(d.devices.join(', ')||'None')+'</p>');
 }
-function loadPlayer(){
-  timeline.scrub.cancel();player.load(details);timeline.load(details);
+function loadPlayer(view){
+  timeline.scrub.cancel();timeline.set=null;player.load(view);timeline.load(view);
   $('#play').disabled=!player.duration;$('#stop').disabled=!player.duration;
-  $('#locators span').textContent='Locators ('+details.locators.length+')';
+  $('#locators span').textContent=(view.format==='flp'?'Markers':'Locators')+' ('+view.locators.length+')';
+  $('#locators').disabled=!!view.patternMode;
+  $('#locators').title=view.format==='flp'?'Find markers':'Find locators (L)';
   $('#clock span').textContent=timeText(player.duration*player.spb);
   updatePlayer();
 }
@@ -303,21 +377,34 @@ $('#volume').onclick=()=>{
 api.peaks(msg=>{if(details?.revision===msg.revision){details.media[msg.id].peaks=msg.peaks;timeline.redraw();}});
 // Intercept Space before native controls synthesize clicks, even in dialogs.
 window.addEventListener('keydown',e=>{
-  if(!transportKey(e))return;
+  if($('#conversion').open || document.body.classList.contains('starting'))return;
+  if(e.target.closest('#daws, #convert') || !transportKey(e))return;
   e.preventDefault();e.stopImmediatePropagation();
   if(!e.repeat && details){
     if(timeline.scrub.active)timeline.scrub.resume=!timeline.scrub.resume;
+    else if(details.format==='flp' && (e.ctrlKey || e.metaKey)){
+      if(player.playing || player.starting)player.pause();else player.play();
+    }
     else player.toggle();
   }
 },true);
 document.addEventListener('keydown',e=>{
-  if($('#dialog').open)return;
+  if($('#conversion').open || document.body.classList.contains('starting'))return;
+  if($('#dialog').open){
+    if(details?.format==='flp' && ['F5','F6','F7','F9','F11'].includes(e.key)){
+      const same=({F6:$('.rackRow'),F7:$('#flRoll'),F9:$('.flStrips'),F11:$('#dialog .group')})[e.key];
+      $('#dialog').close();e.preventDefault();
+      if(!same)fl.key(e);
+    }
+    return;
+  }
   if(timeline.scrub.active){
     if(e.key==='Escape')timeline.scrub.cancel();
     e.preventDefault();return;
   }
   if(e.key==='Escape'){$('#popover').hidden=true;if(document.body.classList.contains('big'))$('#expand').click();return;}
   if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();if(document.body.classList.contains('big'))$('#expand').click();$('#search').select();return;}
+  if(details?.format==='flp' && fl.key(e)){e.preventDefault();return;}
   if(e.target.matches('input:not([type=range]),select,textarea') || e.metaKey || e.ctrlKey || e.altKey)return;
   if(e.key.toLowerCase()==='f' && details)$('#expand').click();
   else if(e.key.toLowerCase()==='l' && details)timeline.locations();
@@ -335,24 +422,29 @@ $('#split').onpointerdown=e=>{
   bar.onpointermove=m=>main.style.setProperty('--split',clamp(100*(m.clientY-main.getBoundingClientRect().top)/main.clientHeight,15,85)+'%');
   bar.onlostpointercapture=()=>bar.onpointermove=null;
 };
-function setData(useExamples){
+function setData(useExamples,row){
   demo=useExamples;
   if(demo)examplesData??=examples();
-  allRows=demo?examplesData:[...real.values()];
-  active=null;mode='all';$('#exampleTag').hidden=!demo;
-  $('#source span').textContent=demo?'Example library':real.size.toLocaleString()+' sets indexed';
+  scope();
+  active=row;mode=row?.backup || (allRows.length && allRows.every(r=>r.backup))?'backup':'all';$('#exampleTag').hidden=!demo;
   filters();reset();
-  if(!filtered.length)select(null);
+  if(row){
+    select(row);
+    $('#grid').scrollTop=Math.max(0,filtered.indexOf(row)*rowHeight()-rowHeight());
+  }
 }
 function scanUI(busy){
   loading=busy;$('#status').hidden=!busy;
+  for(const b of $$('#welcome button'))b.disabled=busy;
+  $('#startTitle').textContent=busy?'Looking for projects…':lastScan&&!real.size?'No projects found':'Find your projects';
+  $('#startCopy').textContent=lastScan&&!real.size&&!busy?'Choose another folder or scan all disks. Extract zipped projects before scanning.':'Scan your drives for Ableton Live and FL Studio projects. Each DAW you use gets its own tab.';
   $('#scan').disabled=busy;$('#folder').disabled=busy;$('#refresh').disabled=busy||!lastScan;
 }
 function settings(){
-  dialog('Library settings','<p>Scan mounted disks or choose a folder. Setscope reads Live Sets and referenced audio locally. No plug-ins run. Access depends on your system permissions.</p>'+
+  dialog('Library settings','<p>Scan mounted disks or choose a folder. Setscope reads Ableton Live (.als), FL Studio (.flp) and referenced audio locally. No plug-ins run. Extract zipped projects before scanning.</p>'+
     (lastScan?'<p><strong>Last scan · '+fullDate(lastScan.time)+'</strong><br>'+lastScan.found+' sets · '+lastScan.parsed+' parsed · '+lastScan.skipped+' paths skipped · '+lastScan.errors+' unreadable<br>'+esc(lastScan.targets.join(' · '))+'</p>':'<p>The example library uses synthesized audio. Your first scan replaces these examples.</p>')+
     '<p>Opened shows your last Setscope preview or, until then, the file access time reported by the system. This estimate can include reads by other apps.</p>'+
-    '<p>Preview uses the saved tempo, original recordings, synthesized drums and sawtooth MIDI. Track volume and pan follow arrangement automation. No plug-in effects or send processing.</p>'+
+    '<p>Preview uses the saved tempo, original recordings, synthesized drums and sawtooth MIDI. Live volume and pan follow arrangement automation. FL automation is visual only. Plug-in effects and sends are skipped.</p>'+
     '<div class="actions"><button id="clear">Clear local index</button><button id="examples" class="outline">'+(demo?'My sets':'Examples')+'</button><button class="primary" id="choose">Add folder</button></div>');
   $('#clear').disabled=loading || !real.size;
   $('#clear').onclick=async()=>{if(await api.clear()){real.clear();lastScan=null;scanUI(false);$('#dialog').close();setData(false);}};
@@ -362,14 +454,17 @@ function settings(){
 for(const b of $$('#settings,#source,#exampleTag'))b.onclick=settings;
 $('#scan').onclick=()=>api.scan('disk');
 $('#folder').onclick=()=>api.scan('folder');
+$('#startScan').onclick=$('#scan').onclick;
+$('#startFolder').onclick=$('#folder').onclick;
+$('#tryDemo').onclick=()=>setData(true);
 $('#refresh').onclick=()=>api.scan('refresh');
 $('#cancel').onclick=()=>api.stopScan();
 function flush(){
   clearTimeout(scanTimer);scanTimer=null;
   if(demo && real.size){setData(false);return;}
   if(demo)return;
-  allRows=[...real.values()];
-  $('#source span').textContent=real.size.toLocaleString()+' sets indexed';
+  const prior=daw;scope();
+  if(prior!==daw)return setData(false);
   filters();filter(true);
 }
 function progress(m){
@@ -395,7 +490,7 @@ async function init(){
   platform=lib.platform;$('#shortcut').textContent=platform==='darwin'?'⌘ K':'Ctrl K';
   for(const r of lib.rows)real.set(r.file,r);
   lastScan=lib.lastScan;
-  fields();setData(!lastScan&&!real.size);scanUI(!!lib.progress);
+  fields();setData(false);scanUI(!!lib.progress);
   if(lib.progress)progress(lib.progress);
 }
 init();

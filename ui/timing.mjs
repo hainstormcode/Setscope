@@ -67,7 +67,11 @@ export function* noteParts(c,from,to,spb,playFrom=null) {
          !(c.loop && Math.abs(t-c.loopStart)<1e-6))continue;
       const limit=scheduling?Math.min(c.end,c.loop && c.loopEnd>c.loopStart?at+c.loopEnd-t:Infinity):end;
       const finish=Math.min(limit,start+duration);
-      if(finish>at+1e-7)yield {at:Math.max(start,at),end:finish,key,velocity};
+      if(finish>at+1e-7){
+        const note={at:Math.max(start,at),end:finish,key,velocity};
+        if(notes[i].length>4)note.channel=notes[i][4];
+        yield note;
+      }
     }
   }
 }

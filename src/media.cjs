@@ -8,6 +8,20 @@ function candidates(setFile,c) {
   const norm=s=>s.replaceAll('\\','/');
   const rel=norm(c.relative||''), abs=norm(c.absolute||'');
   const files=[];
+  if(/\.flp$/i.test(setFile) && rel){
+    // FL project exports often put the audio next to the project or in a
+    // same-named directory, while the saved path still points to a factory pack.
+    const name=path.basename(rel);
+    files.push(path.join(base,path.parse(setFile).name,name),path.join(base,name),path.join(base,'Audio',name));
+    const factory=rel.match(/^%FLStudioFactoryData%\/(Data\/.+)$/i);
+    if(factory && !factory[1].split('/').includes('..')){
+      const installed=norm(setFile).match(/^(.*\/FL Studio[^/]*)\/Data\//i);
+      if(installed)files.push(path.join(installed[1],factory[1]));
+      if(process.platform==='win32' && process.env.ProgramFiles){
+        files.push(path.join(process.env.ProgramFiles,'Image-Line','FL Studio 2026',factory[1]));
+      }
+    }
+  }
   if(rel && !path.isAbsolute(rel) && !/^[a-z]:/i.test(rel)) {
     files.push(path.resolve(base,rel),path.resolve(dir,rel));
   }
@@ -15,6 +29,9 @@ function candidates(setFile,c) {
   for(const p of [rel,abs]) {
     const m=p.match(/(?:^|\/)(Samples\/.+)$/i);
     if(m) files.push(path.join(base,m[1]),path.join(path.dirname(base),m[1]));
+    if(m && /^Core Library$/i.test(path.basename(path.resolve(base,'../..')))){
+      files.push(path.resolve(base,'../..',m[1]));
+    }
     if(p) for(const folder of ['Samples/Imported','Samples/Recorded','Samples/Processed/Consolidate','']) {
       files.push(path.join(base,folder,path.basename(p)));
     }
@@ -27,7 +44,7 @@ function aiffRate(b,i){
 }
 // Describe the sample data so the player can request short windows of long recordings.
 function header(b,size) {
-  let be=false,float=false,rate=0,channels=0,bits=0,offset=0,length=0;
+  let be=false,float=false,rate=0,channels=0,bits=0,offset=0,length=0,vorbis=false;
   const type=b.toString('ascii',0,4), format=b.toString('ascii',8,12);
   const wav=(type==='RIFF'||type==='RF64') && format==='WAVE';
   const aif=type==='FORM' && (format==='AIFF'||format==='AIFC');
@@ -42,7 +59,8 @@ function header(b,size) {
     if(name==='fmt ' && wav) {
       let tag=b.readUInt16LE(start);
       if(tag===65534) tag=b.readUInt16LE(start+24);
-      if(tag!==1 && tag!==3) return {encoded:true,size};
+      vorbis=tag===0x674f;
+      if(!vorbis && tag!==1 && tag!==3) return {encoded:true,size};
       float=tag===3;channels=b.readUInt16LE(start+2);rate=b.readUInt32LE(start+4);bits=b.readUInt16LE(start+14);
     } else if(name==='COMM' && aif){
       channels=b.readUInt16BE(start);bits=b.readUInt16BE(start+6); rate=aiffRate(b,start+8);
@@ -52,6 +70,11 @@ function header(b,size) {
     } else if(name==='data' && wav){offset=start;length=len===0xffffffff?size-start:len;break;}
     else if(name==='SSND' && aif){offset=start+8+b.readUInt32BE(start);length=len-(offset-start);break;}
     i=start+len+(len%2);
+  }
+  // Legacy FL packs can wrap an Ogg bitstream inside a RIFF "data" chunk.
+  // Both Web Audio and Live expect the original Ogg stream instead.
+  if(vorbis && offset && b.toString('ascii',offset,offset+4)==='OggS'){
+    return {encoded:true,size:Math.min(length,size-offset),oggOffset:offset};
   }
   if(!offset || !(rate>=3000 && rate<=384000) || !channels || channels>64 ||
     !(float?[32,64]:[8,16,24,32]).includes(bits)) return {encoded:true,size};
@@ -98,7 +121,7 @@ async function readWindow(item,start,count) {
   if(!item || !Number.isSafeInteger(start) || !Number.isSafeInteger(count) || start<0 || count<1) throw Error('Invalid audio request');
   const h=item.meta;
   let length,offset;
-  if(h.encoded) {length=h.size;offset=0;}
+  if(h.encoded) {length=h.size;offset=h.oggOffset||0;}
   else {
     if(start>=h.frames) throw Error('Outside sample');
     length=Math.min(count,h.frames-start)*h.stride;
