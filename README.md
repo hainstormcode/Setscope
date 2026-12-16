@@ -10,7 +10,9 @@ Setscope is an offline explorer, read-only sketch player and project converter f
 - **Windows x64** — Extract the entire archive and run Setscope.exe in the extracted directory. Keep its resources and DLLs together.
 - These development builds have no publisher certificate. macOS builds are ad-hoc signed and are not notarized. Windows is unsigned. Operating systems may block an unverified build.
 
-An empty library opens with a full-window scan prompt. Choose **Scan disks** for mounted, accessible volumes on macOS or accessible drive letters on Windows. **Choose folder** limits the scan to selected folders. **Explore example sets** opens a separate synthesized demo library. Stop keeps projects already indexed. Refresh repeats the most recent completed scan.
+An empty library opens with a full-window scan prompt. Choose **Scan disks** for mounted, accessible volumes on macOS or accessible drive letters on Windows. **Choose folder** limits the scan to selected folders. **Explore example sets** opens a separate synthesized demo library. Stop keeps projects already indexed. Refresh repeats the last completed disk or folder scan. If you have only used drag and drop, it repeats the last supported drop.
+
+**Drag in projects.** Drop one or more `.als` or `.flp` files or folders from Finder or File Explorer onto the welcome screen or library. A file adds just that project and selects it in its DAW tab. A folder includes its subfolders. Drops update changed projects, skip unchanged files, and keep existing entries and favorites. Extract ZIPs first. Dragging a row already inside Setscope onto another DAW tab still opens conversion review.
 
 The top bar shows a tab for each project format found in your index. Each tab has its own list, favorites, backups and search results. Use **Add folder** to expand the index. Settings shows skipped paths and switches between the examples and your library.
 

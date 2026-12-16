@@ -24,6 +24,12 @@
 #daws [aria-selected=true]{background:#ffffff08;color:var(--paper);border-color:var(--signal)}
 #daws.dragging [aria-selected=false]{background:#ff774928;border-color:var(--signal)}
 #daws.dragging .over{background:var(--signal);color:var(--base)}
+#fileDrop{position:fixed;inset:0;z-index:110;pointer-events:none;display:grid;place-items:center;background:#14151493;box-shadow:inset 0 0 0 3px var(--signal)}
+#fileDrop>div{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:4px 14px;background:var(--base);padding:18px 24px;border-left:4px solid var(--signal);box-shadow:0 8px 32px #0006}
+#fileDrop i{grid-row:1/3;color:var(--signal);display:flex}
+#fileDrop svg{width:28px;height:28px}
+#fileDrop b{font-size:17px}
+#fileDrop span{color:var(--soft);font:12px var(--mono)}
 .row[draggable=true] .name{cursor:grab}
 #conversion{width:min(650px,90vw);padding:24px}
 #conversion h2{font-size:20px}

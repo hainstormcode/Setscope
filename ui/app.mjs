@@ -8,6 +8,7 @@ import {examples} from './examples.mjs';
 import {clamp,timeText} from './timing.mjs';
 import {miniature} from './arrangement.mjs';
 import {conversion,formats} from './convert.mjs';
+import {bindFileDrop} from './drop.mjs';
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const api=window.setscope;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
@@ -51,6 +52,10 @@ function endDrag(){
   for(const b of $$('#daws button'))b.classList.remove('over');
 }
 window.addEventListener('dragend',endDrag);
+bindFileDrop(window,$('#fileDrop'),()=>{
+  if(loading)return 'Finish or stop the current scan first';
+  if($('dialog[open]'))return 'Close the dialog before adding projects';
+},api.addDropped,notify);
 function switchTab(key,row){
   daw=key;
   localStorage.setItem('daw',daw);
@@ -437,7 +442,7 @@ function scanUI(busy){
   loading=busy;$('#status').hidden=!busy;
   for(const b of $$('#welcome button'))b.disabled=busy;
   $('#startTitle').textContent=busy?'Looking for projects…':lastScan&&!real.size?'No projects found':'Find your projects';
-  $('#startCopy').textContent=lastScan&&!real.size&&!busy?'Choose another folder or scan all disks. Extract zipped projects before scanning.':'Scan your drives for Ableton Live and FL Studio projects. Each DAW you use gets its own tab.';
+  $('#startCopy').textContent=lastScan&&!real.size&&!busy?'Try another folder or drop an .als or .flp file here. Extract zipped projects first.':'Drop Ableton Live or FL Studio projects and folders here, or scan your drives.';
   $('#scan').disabled=busy;$('#folder').disabled=busy;$('#refresh').disabled=busy||!lastScan;
 }
 function settings(){
@@ -469,7 +474,7 @@ function flush(){
 }
 function progress(m){
   if(m.cancelled){scanUI(false);flush();return notify('Scan stopped. Indexed sets were kept.');}
-  scanUI(!m.done);
+  if(!m.done)scanUI(true);
   const s=m.stats;
   $('#status b').textContent=s.found.toLocaleString()+' sets · '+s.folders.toLocaleString()+' folders';
   $('#dir').textContent=m.dir;
@@ -479,7 +484,20 @@ function progress(m){
   }
   for(const file of m.lost||[])real.delete(file);
   if(m.done){
-    lastScan={time:Date.now(),...s,targets:m.targets};scanUI(false);
+    if(m.lastScan)lastScan=m.lastScan;
+    scanUI(false);
+    if(m.drop){
+      clearTimeout(scanTimer);scanTimer=null;
+      const row=real.get(m.focus);
+      if(row){
+        document.body.classList.remove('big');
+        $('#popover').hidden=true;
+        switchTab(format(row),row);
+      }else if(s.found)flush();
+      const result=!s.found?(s.folders?'No projects found':'Drop an .als or .flp file or a folder'):
+        s.added+' added · '+(s.found-s.added)+' already indexed';
+      return notify(result+(s.skipped?' · '+s.skipped+' skipped':'')+(s.errors?' · '+s.errors+' unreadable':''));
+    }
     if(demo)setData(false);else flush();
     notify('Scan complete · '+s.found+' sets found · '+s.skipped+' paths skipped · '+s.errors+' unreadable');
   }else if(m.rows?.length && !scanTimer)scanTimer=setTimeout(flush,600);

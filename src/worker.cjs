@@ -15,22 +15,65 @@ function roots(){
 }
 
 function scan(){
-  const targets=w.folders || roots(), pending=[...targets];
+  const drop=!!w.drop;
+  const targets=drop?[]:w.folders || roots(),pending=[...targets];
+  const explicit=new Set();
+  let focus,firstNew,firstBackup;
   // Visits are LIFO. Prioritize home folders before system libraries during a disk scan.
-  if(!w.folders) pending.push(require('node:os').homedir());
+  if(!drop && !w.folders) pending.push(require('node:os').homedir());
   const seen=new Map(), cache=new Map(w.cache), lost=[];
-  const stats={folders:0,found:0,errors:0,skipped:0,parsed:0};
+  const stats={folders:0,found:0,errors:0,skipped:0,parsed:0,added:0};
   let last=0,rows=[];
   function send(dir,done=false){
     if(!done && Date.now()-last<240 && rows.length<100) return;
-    port.postMessage({stats,dir,done,targets,rows,lost:done?lost:[]});
+    port.postMessage({stats,dir,done,drop,rows,lost:done?lost:[],
+      targets:done?targets:undefined,focus:done && drop?(focus||firstNew||firstBackup):undefined});
     rows=[];last=Date.now();
   }
+  const project=name=>/\.(als|flp)$/i.test(name) && !name.startsWith('._');
+  function index(file,direct=false){
+    const old=cache.get(file);cache.delete(file);
+    let stat;
+    try{stat=fs.statSync(file);} catch{stats.skipped++;return;}
+    stats.found++;
+    if(direct)focus??=file;
+    if(old && old[0]===stat.mtimeMs && old[1]===stat.size && !old[2] && !old[3]) {
+      return;
+    }
+    const row=fileInfo(file,stat);
+    try{Object.assign(row,readProject(file));stats.parsed++;}
+    catch(e){
+      // Keep the last good metadata if a drive or access permission changed mid-scan.
+      if(old && !old[2] && ['EACCES','EPERM','EIO','ENOENT','ENODEV'].includes(e.code)){
+        stats.skipped++;return;
+      }
+      stats.errors++;row.error=String(e.message).slice(0,240);
+    }
+    if(!old){
+      stats.added++;
+      if(row.backup)firstBackup??=file;
+      else firstNew??=file;
+    }
+    rows.push(row);send(row.dir);
+  }
+  // Classify native drops on the worker. Only directories enter the traversal
+  // queue, even for mixed selections containing files and their parent folders.
+  if(drop)for(const target of new Set(w.folders)){
+    let stat;
+    try{stat=fs.lstatSync(target);}catch{stats.skipped++;continue;}
+    if(stat.isDirectory())pending.push(target);
+    else if(stat.isFile() && project(path.basename(target))){
+      explicit.add(target);
+      index(target,true);
+    }else{stats.skipped++;continue;}
+    targets.push(target);
+  }
+  const fromRoot=targets.includes('/') && process.platform!=='win32';
   while(pending.length) {
     const dir=pending.pop();
     if(seen.has(dir)) continue;
     seen.set(dir,false);
-    if(targets.includes('/') && process.platform!=='win32' && ['/dev','/net','/proc','/sys','/System/Volumes/Data','/System/Volumes/Preboot','/System/Volumes/VM'].includes(dir))continue;
+    if(fromRoot && ['/dev','/net','/proc','/sys','/System/Volumes/Data','/System/Volumes/Preboot','/System/Volumes/VM'].includes(dir))continue;
     let entries;
     try{entries=fs.readdirSync(dir,{withFileTypes:true});}catch{stats.skipped++;continue;}
     seen.set(dir,true);
@@ -39,27 +82,11 @@ function scan(){
       if(entry.isSymbolicLink())continue;
       const file=path.join(dir,entry.name);
       if(entry.isDirectory()) {pending.push(file); continue;}
-      if(!entry.isFile() || !/\.(als|flp)$/i.test(entry.name) || entry.name.startsWith('._')) continue;
-      const old=cache.get(file);cache.delete(file);
-      let stat;
-      try{stat=fs.statSync(file);} catch{stats.skipped++;continue;}
-      stats.found++;
-      if(old && old[0]===stat.mtimeMs && old[1]===stat.size && !old[2] && !old[3]) {
-        continue;
-      }
-      const row=fileInfo(file,stat);
-      try{Object.assign(row,readProject(file));stats.parsed++;}
-      catch(e){
-        // Keep the last good metadata if a drive or access permission changed mid-scan.
-        if(old && !old[2] && ['EACCES','EPERM','EIO','ENOENT','ENODEV'].includes(e.code)){
-          stats.skipped++;continue;
-        }
-        stats.errors++;row.error=String(e.message).slice(0,240);
-      }
-      rows.push(row);send(dir);
+      if(entry.isFile() && project(entry.name) && !explicit.has(file))index(file);
     }
   }
-  for(const file of cache.keys()) {
+  // Dropping is additive, even when a previously indexed file has gone missing.
+  if(!drop)for(const file of cache.keys()) {
     // A missing root is common for external drives. Never prune its cached sets or
     // favorites unless the parent folder could actually be listed in this scan.
     if(!seen.get(path.dirname(file)))continue;

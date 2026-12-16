@@ -16,7 +16,7 @@
   <div class="intro">
     <div id="staves" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
     <h2 id="startTitle">Find your projects</h2>
-    <p id="startCopy">Scan your drives for Ableton Live and FL Studio projects. Each DAW you use gets its own tab.</p>
+    <p id="startCopy">Drop Ableton Live or FL Studio projects and folders here, or scan your drives.</p>
     <div class="startActions">
       <button class="primary" id="startScan"><i data-icon="scan"></i>Scan disks</button>
       <button class="outline" id="startFolder"><i data-icon="folderPlus"></i>Choose folder</button>
@@ -127,6 +127,9 @@
 <div id="popover" hidden></div>
 <dialog id="dialog"></dialog>
 <dialog id="conversion" aria-labelledby="conversionTitle"></dialog>
-<div id="toast" hidden></div>
+<div id="fileDrop" hidden>
+  <div><i data-icon="folderPlus"></i><b>Drop to add to your library</b><span>.als &nbsp; · &nbsp; .flp &nbsp; · &nbsp; Folders</span></div>
+</div>
+<div id="toast" role="status" hidden></div>
 </body>
 </html>

@@ -26,10 +26,10 @@ function stopScan(){
   if(scanner)scanner.terminate();
   scanner=null;progress=null;emit('progress',{cancelled:true});
 }
-function scan(folders){
+function scan(folders,drop=false){
   if(scanner) return;
   const cache=db.rows().map(r=>[r.file,[r.modified,r.bytes,!!r.error,r.overview===undefined || r.slots!==undefined]]);
-  const job=scanner=new Worker(worker,{workerData:{op:'scan',folders,cache}});
+  const job=scanner=new Worker(worker,{workerData:{op:'scan',folders,cache,drop}});
   function fail(err){if(job===scanner){stopScan();emit('fail',err.message);}}
   job.on('error',fail);
   job.on('exit',code=>{if(job===scanner && code)fail(Error('Scan stopped unexpectedly'));});
@@ -40,8 +40,12 @@ function scan(folders){
       if(msg.rows.length || msg.lost.length)db.batch(msg.rows,msg.lost);
       progress={stats:msg.stats,dir:msg.dir};
       if(msg.done) {
+        // A one-off import should not redirect Refresh away from a regular scan.
+        const prev=db.option('lastScan');
+        if(!drop || (msg.targets.length && (!prev || prev.drop))){
+          msg.lastScan=db.option('lastScan',{time:Date.now(),disk:!folders,drop,...msg.stats,targets:msg.targets});
+        }
         scanner=null;progress=null;
-        db.option('lastScan',{time:Date.now(),disk:!folders,...msg.stats,targets:msg.targets});
       }
       emit('progress',msg);
     }catch(e){fail(e);}
@@ -82,6 +86,14 @@ function setup(){
   session.defaultSession.setPermissionRequestHandler((_wc,_p,cb)=>cb(false));
   session.defaultSession.setPermissionCheckHandler(()=>false);
   handle('library',()=>({rows:db.rows(),lastScan:db.option('lastScan'),progress,platform:process.platform}));
+  handle('addDropped',paths=>{
+    if(scanner)throw Error('Finish or stop the current scan before adding projects.');
+    if(!Array.isArray(paths) || !paths.length ||
+      paths.some(p=>typeof p!=='string' || !path.isAbsolute(p) || p.includes('\0'))){
+      throw Error('Drop local .als or .flp files or folders.');
+    }
+    scan(paths.map(p=>path.resolve(p)),true);
+  });
   handle('scan',async mode=>{
     if(scanner)return;
     if(mode==='disk')scan(null);
@@ -90,7 +102,7 @@ function setup(){
       if(!r.canceled && r.filePaths.length)scan(r.filePaths);
     }else if(mode==='refresh') {
       const prev=db.option('lastScan');
-      if(prev?.targets?.length)scan(prev.disk?null:prev.targets);
+      if(prev?.targets?.length)scan(prev.disk?null:prev.targets,!!prev.drop);
     }
   });
   handle('stopScan',stopScan);
