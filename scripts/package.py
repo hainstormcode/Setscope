@@ -93,7 +93,9 @@ def appfiles(resources):
     for file in ('README.md','NOTICES.md'):
         if P(file).exists():shutil.copy2(file,resources)
 def mac(target,tmp):
-    call('unzip','-oq',runtime(target),'-d',tmp)
+    # Electron's ZIP uses 1980 timestamps. Restoring them also backdates the
+    # bundle's creation date in Finder, which touching the app later won't fix.
+    call('unzip','-oq','-DD',runtime(target),'-d',tmp)
     app=tmp/'Setscope.app'; (tmp/'Electron.app').rename(app)
     contents=app/'Contents';resources=contents/'Resources'
     appfiles(resources)
@@ -151,6 +153,8 @@ def build(target):
         tmp=P(name)
         dest=builders[target](target,tmp)
         with zipfile.ZipFile(dest) as z:
+            if target.startswith('darwin-') and z.getinfo('Setscope.app/').date_time[0]==1980:
+                raise ValueError('Mac app inherited the runtime archive timestamp')
             if any(p.lower().endswith(('.als','.flp','.sqlite','.wav','.aif','.aiff')) for p in z.namelist()):
                 raise ValueError('Unexpected project, audio or catalog data')
             if z.testzip() is not None:raise ValueError('Archive integrity check failed')
