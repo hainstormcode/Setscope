@@ -1,6 +1,8 @@
 # Setscope
 
-Setscope is an offline, read-only explorer and sketch player for Ableton Live Sets on macOS and Windows.
+Setscope is an app designed to solve the issue of "shoot...which project file was this song again?", by letting you filter by things such as which plugins are in the project, bpm range, number of tracks, and much more (pretty much anything about the file). It also has an entire engine for super quickly seeing an interactive rendering of what the project looks and sounds like, with lightweight synthesis that gives you a demo of any song on your hard drive, loaded in the blink of an eye!
+
+More specifically, it is an offline, read-only explorer and sketch player for Ableton Live Sets on macOS and Windows.
 
 ## Start here
 
