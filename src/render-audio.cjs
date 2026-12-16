@@ -39,7 +39,7 @@ async function render(file,item,c,spb){
         const first=Math.floor(start);
         if(first>=h.frames)break;
         const data=await readWindow(item,first,Math.ceil(n*part.speed)+2);
-        const out=stretch(ctx,pcm(data,h,ctx),(start-first)/rate,n/rate,part.speed,pitch(c));
+        const out=stretch(ctx,pcm(data,h,ctx),(start-first)/rate,n/rate,part.speed,c.warped&&c.warpMode===3?part.speed:pitch(c));
         const b=Buffer.alloc(n*channels*4);
         for(let ch=0;ch<channels;ch++){
           const plane=out.getChannelData(ch);

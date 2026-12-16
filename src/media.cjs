@@ -83,6 +83,28 @@ function header(b,size) {
   if(frames<=0) throw Error('Empty sample');
   return {offset,rate,be,float,bits,channels,stride,frames,unsigned:wav && bits===8};
 }
+// Native stretch settings need the full recording duration, even when
+// the preview delegates decoding to Web Audio. Read only metadata pages.
+function encodedDuration(fd,buf,h){
+  const start=h.oggOffset||0;
+  let rate,frames;
+  if(buf.toString('ascii',0,4)==='fLaC' && buf.length>=42 && !(buf[4]&127)){
+    rate=buf.readUIntBE(18,3)>>>4;
+    frames=(buf[21]&15)*2**32+buf.readUInt32BE(22);
+  }else if(buf.toString('ascii',start,start+4)==='OggS' && buf.length>=start+28){
+    const id=start+27+buf[start+26];
+    if(id+16>buf.length || buf[id]!==1 || buf.toString('ascii',id+1,id+7)!=='vorbis')return;
+    rate=buf.readUInt32LE(id+12);
+    const tail=Buffer.alloc(Math.min(h.size,65536));
+    fs.readSync(fd,tail,0,tail.length,start+h.size-tail.length);
+    const page=tail.lastIndexOf('OggS');
+    if(page<0 || page+27>tail.length || !(tail[page+5]&4) ||
+       tail.readUInt32LE(page+14)!==buf.readUInt32LE(start+14))return;
+    frames=Number(tail.readBigUInt64LE(page+6));
+  }
+  if(rate>=3000&&rate<=384000&&frames>0&&frames<rate*86400)Object.assign(h,{rate,frames});
+  if(rate)h.extension=buf.toString('ascii',0,4)==='fLaC'?'.flac':'.ogg';
+}
 function probe(file) {
   const stat=fs.statSync(file);
   if(!stat.isFile() || stat.size<12) throw Error('Missing audio');
@@ -92,6 +114,7 @@ function probe(file) {
     fs.readSync(fd,buf,0,buf.length,0);
     const h=header(buf,stat.size);
     if(h.encoded && h.size>96*1024**2) throw Error('Compressed sample exceeds 96 MiB');
+    if(h.encoded)encodedDuration(fd,buf,h);
     return h;
   }finally{fs.closeSync(fd);}
 }

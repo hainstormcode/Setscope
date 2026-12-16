@@ -42,7 +42,7 @@ function audio(c,spb){
     values({LastModDate:0})+'<SourceContext/>'+values({SampleUsageHint:0,DefaultDuration:a.frames||0,
       DefaultSampleRate:a.rate||44100,SamplesToAutoWarp:0}))+
     '<Onsets><UserOnsets/><HasUserOnsets Value="false"/></Onsets>'+
-    values({WarpMode:0,GranularityTones:30,GranularityTexture:65,FluctuationTexture:25,TransientResolution:6,
+    values({WarpMode:c.warpMode??0,GranularityTones:30,GranularityTexture:65,FluctuationTexture:25,TransientResolution:6,
       TransientLoopMode:2,TransientEnvelope:100,ComplexProFormants:100,ComplexProEnvelope:128,Sync:true,HiQ:true,Fade:false})+
     group('Fades',{FadeInLength:0,FadeOutLength:0,ClipFadesAreInitialized:true})+
     values({PitchCoarse:c.coarse||0,PitchFine:c.fine||0,SampleVolume:clamp(c.gain,0,4)})+
@@ -79,13 +79,22 @@ function writeALS(p){
   }
   const signature=Math.log2(p.den)*99+p.num-1;
   const tempoId=next++,meterId=next++;
-  const envelope=(i,PointeeId,type,Value)=>item('AutomationEnvelope',i,group('EnvelopeTarget',{PointeeId})+
-    tag('Automation',tag('Events',tag(type,'',{Id:0,Time:-63072000,Value}))+transform));
-  function mixer(t,main){
-    return tag('Mixer',device()+'<Sends/>'+
-      param('Speaker',!t.muted)+values({SoloSink:false,PanMode:0})+param('Pan',clamp(t.pan||0,-1,1),[-1,1])+
+  const returns=p.tracks.filter(t=>t.type==='return');
+  function envelope(i,PointeeId,type,points){
+    const events=points[0][0]>-63072000?[[-63072000,points[0][1]],...points]:points;
+    return item('AutomationEnvelope',i,group('EnvelopeTarget',{PointeeId})+
+      tag('Automation',tag('Events',events.map(([Time,v],Id)=>tag(type,'',{Id,Time,Value:type==='BoolEvent'?!!v:v})).join(''))+transform));
+  }
+  function mixer(t,main,ids){
+    const sends=main||t.type==='cue'?'':repeat(returns.length,i=>{
+      const value=t.sends?.[i];
+      return item('TrackSendHolder',i,param('Send',clamp(value||0,.0003162277571,1),[.0003162277571,1],ids['send'+i])+
+        values({EnabledByUser:t.type!=='return'||value!=null}));
+    });
+    return tag('Mixer',device()+tag('Sends',sends)+
+      param('Speaker',!t.muted,null,ids.speaker)+values({SoloSink:false,PanMode:0})+param('Pan',clamp(t.pan||0,-1,1),[-1,1],ids.pan)+
       param('SplitStereoPanL',-1,[-1,1])+param('SplitStereoPanR',1,[-1,1])+
-      param('Volume',clamp(t.volume??1,0,1.995),[.0003162277571,1.99526238])+values({ViewStateSessionTrackWidth:93})+
+      param('Volume',clamp(t.volume??1,0,1.995),[.0003162277571,1.99526238],ids.volume)+values({ViewStateSessionTrackWidth:93})+
       param('CrossFadeState',1)+'<SendsListWrapper LomId="0"/>'+
       (main?param('Tempo',p.bpm,[60,200],tempoId)+param('TimeSignature',signature,null,meterId)+
         param('GlobalGrooveAmount',0,[0,131.25])+param('CrossFade',0,[-1,1])+values({TempoAutomationViewBottom:60,TempoAutomationViewTop:200}):''));
@@ -103,27 +112,41 @@ function writeALS(p){
     group('MpeSettings',{ZoneType:0,FirstNoteChannel:1,LastNoteChannel:15}));
   function track(t,i){
     const main=t.type==='main',cue=t.type==='cue',normal=!main&&!cue,midi=t.type==='midi';
-    const env=main?envelope(0,meterId,'EnumEvent',signature)+envelope(1,tempoId,'FloatEvent',p.bpm):'';
+    const ids={},bus=t.type==='group'||t.type==='return',grouped=t.group!=null&&t.group!=='-1';
+    const envs=[];
+    if(main){
+      envs.push(envelope(0,meterId,'EnumEvent',[[-63072000,signature]]));
+      envs.push(envelope(1,tempoId,'FloatEvent',t.automation?.tempo||[[-63072000,p.bpm]]));
+    }
+    for(const [key,points] of Object.entries(t.automation||{})){
+      if(!points.length||!(/^(volume|pan|speaker|send\d+)$/.test(key)))continue;
+      ids[key]=next++;
+      const bounds=key==='volume'?[0,1.995]:key==='pan'?[-1,1]:key==='speaker'?[0,1]:[.0003162277571,1];
+      envs.push(envelope(envs.length,ids[key],key==='speaker'?'BoolEvent':'FloatEvent',points.map(([x,y])=>[x,clamp(y,...bounds)])));
+    }
     const devs=(t.vst||[]).map((s,id)=>item('PluginDevice',id,device()+vst3(s))).join('');
-    return tag(main?'MainTrack':cue?'PreHearTrack':midi?'MidiTrack':'AudioTrack',
+    return tag(main?'MainTrack':cue?'PreHearTrack':midi?'MidiTrack':t.type==='group'?'GroupTrack':t.type==='return'?'ReturnTrack':'AudioTrack',
       lom+values({IsContentSelectedInDocument:false,PreferredContentViewMode:0})+
       group('TrackDelay',{Value:0,IsValueSampleBased:false})+
       group('Name',{EffectiveName:t.name,UserName:t.name,Annotation:'',MemorizedFirstClipName:''})+
-      values({Color:nearest(t.tint)})+tag('AutomationEnvelopes',tag('Envelopes',env))+
-      values({TrackGroupId:-1,TrackUnfolded:normal})+'<DevicesListWrapper LomId="0"/><ClipSlotsListWrapper LomId="0"/>'+
+      values({Color:nearest(t.tint)})+tag('AutomationEnvelopes',tag('Envelopes',envs.join('')))+
+      values({TrackGroupId:t.group??-1,TrackUnfolded:normal})+'<DevicesListWrapper LomId="0"/><ClipSlotsListWrapper LomId="0"/>'+
       values({ViewData:'{}'})+'<TakeLanes><TakeLanes/><AreTakeLanesFolded Value="true"/></TakeLanes>'+values({LinkedTrackGroupId:-1})+
+      (t.type==='group'?tag('Slots',repeat(8,i=>item('GroupTrackSlot',i,values({LomId:0})))):'')+
       (normal?values({SavedPlayingSlot:-1,SavedPlayingOffset:0,Freeze:false,NeedArrangerRefreeze:true,PostProcessFreezeClips:0}):'')+
       tag('DeviceChain',tag('AutomationLanes',tag('AutomationLanes',item('AutomationLane',0,
         values({SelectedDevice:1,SelectedEnvelope:0,IsContentSelectedInDocument:true,LaneHeight:Math.round(t.laneHeight||68)})))+
         values({AreAdditionalAutomationLanesFolded:false}))+group('ClipEnvelopeChooserViewState',{SelectedDevice:1,SelectedEnvelope:0,PreferModulationVisible:false})+
         route('AudioInputRouting','AudioIn/External/S0')+route('MidiInputRouting','MidiIn/External.All/-1')+
-        route('AudioOutputRouting',normal?'AudioOut/Main':'AudioOut/External/S0')+route('MidiOutputRouting','MidiOut/None')+
-        mixer(t,main)+(normal?sequencer(t)+sequencer({clips:[]},'FreezeSequencer'):'')+tag('DeviceChain',tag('Devices',devs)+'<SignalModulations/>'))+
+        route('AudioOutputRouting',t.output||(grouped?'AudioOut/GroupTrack':normal?'AudioOut/Main':'AudioOut/External/S0'))+route('MidiOutputRouting','MidiOut/None')+
+        mixer(t,main,ids)+(normal&&!bus?sequencer(t)+sequencer({clips:[]},'FreezeSequencer'):'')+
+        tag('DeviceChain',tag('Devices',devs)+'<SignalModulations/>'))+
       (midi?values({ReWireDeviceMidiTargetId:0,PitchbendRange:96,IsTuned:true,ControllerLayoutRemoteable:0}):''),
       {...(normal?{Id:i+1}:{}),SelectedToolPanel:7,SelectedTransformationName:'',SelectedGeneratorName:''});
   }
   const tracks=tag('Tracks',p.tracks.map(track).join(''))+track({type:'main',name:'Main',vst:p.master,...p.masterMix})+track({type:'cue',name:'Cue'});
-  const set=values({NextPointeeId:next,OverwriteProtectionNumber:3072})+lom+tracks+'<SendsPre/>'+
+  const set=values({NextPointeeId:next,OverwriteProtectionNumber:3072})+lom+tracks+
+    tag('SendsPre',repeat(returns.length,Id=>tag('SendPreBool','',{Id,Value:false})))+
     tag('Scenes',repeat(8,i=>item('Scene',i,values({Name:'',Annotation:'',Color:-1,Tempo:p.bpm,IsTempoEnabled:false,
       TimeSignatureId:signature,IsTimeSignatureEnabled:false,LomId:0})+'<ClipSlotsListWrapper LomId="0"/>')))+
     group('Transport',{PhaseNudgeTempo:10,LoopOn:false,LoopStart:0,LoopLength:16,LoopIsSongStart:false,CurrentTime:0,

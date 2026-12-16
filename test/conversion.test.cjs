@@ -30,8 +30,9 @@ test('Live → FL → Live preserves placement, meter, markers, mute, levels, VS
   const fl=await convert(file,dir,first.digest),data=readFLP(fl.file,true,true);
   assert.equal(data.tracks[0].clips[0].start,3.5);
   assert.equal(data.tracks[0].clips[0].disabled,true);
-  assert.equal(data.tracks[0].volume,.5);
-  assert.equal(data.tracks[0].pan,-.25);
+  assert.equal(data.tracks[0].volume,1);
+  assert.ok(Math.abs(data.settings.mixer[1].volume-.5)<.0001);
+  assert.equal(data.settings.mixer[1].pan,-.25);
   assert.equal(data.tracks[0].muted,true);
   assert.equal(data.meter,'7/8');assert.equal(data.bpm,132.125);
   assert.deepEqual(data.locators,[{time:3.5,name:'A & B'}]);
@@ -50,7 +51,7 @@ test('Live → FL → Live preserves placement, meter, markers, mute, levels, VS
   assert.deepEqual(bytes.subarray(48,48+state.component.length),state.component);
   const back=await convert(fl.file,dir,plan(fl.file).digest),live=readSet(back.file,true,true);
   assert.equal(live.tracks[0].name,'Keys <A>');
-  assert.equal(live.tracks.at(-1).volume,.75);
+  assert.ok(Math.abs(live.tracks.at(-1).volume-.75)<.0001);
   assert.equal(live.tracks.at(-1).pan,.3);
   assert.equal(live.tracks[0].muted,true);
   assert.equal(live.tracks[0].clips[0].name,'Lead & bass');
@@ -115,7 +116,7 @@ test('Nonlinear warps render to a separate, timed WAV and keep the source map an
   assert.equal(media[0].meta.frames,8000);
   const buf=await readWindow(media[0],0,8000);
   assert.ok(buf.readFloatLE(500*4)>0 && buf.readFloatLE(6500*4)<0);
-  assert.equal(data.tracks[1].volume,.5);
+  assert.ok(Math.abs(data.tracks[1].volume-.5)<.0001);
   assert.deepEqual(fs.readFileSync(original),b);
   assert.equal(data.pluginData[1].insert,2);
 });

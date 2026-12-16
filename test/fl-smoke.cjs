@@ -103,7 +103,7 @@ module.exports=async(win,dir,target)=>{
       $('#convert').click();
       await until(()=>$('#conversion .report'),'Review FL conversion');
       const text=$('#conversion').textContent;
-      expect(text.includes('7 VST3') && text.includes('Sytrus') && text.includes('2 automation'),'Conversion losses');
+      expect(text.includes('7 VST3') && text.includes('Sytrus') && text.includes('Unmapped FL automation') && text.includes('sidechains'),'Conversion losses');
       expect(all('#daws button:not([hidden])').length===1,'Premature destination tab');
       await qa.wait(130);
     });
@@ -116,7 +116,7 @@ module.exports=async(win,dir,target)=>{
       $('#conversion .primary').click();
       await until(()=>!$('.fl') && $('#message').hidden,'Converted Live preview');
       expect(all('#daws button:not([hidden])').length===2 && $('#daws [aria-selected=true]').dataset.daw==='als','New tab');
-      expect(!$('#missing') && all('.marker').length===10 && all('.track').length===29,'Live project copy');
+      expect(!$('#missing') && all('.marker').length===10 && all('.track').length===28,'Live project copy');
       expect($('#top').scrollWidth<=$('#top').clientWidth,'Two-tab compact toolbar');
       await wait(120);
     });

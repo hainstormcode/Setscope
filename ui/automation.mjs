@@ -5,7 +5,7 @@ export function gainLabel(gain){
   const db=Math.round(200*Math.log10(gain))/10;
   return (db>0?'+':'')+db.toFixed(1);
 }
-const limit=(key,value)=>key==='pan'?clamp(value,-1,1):clamp(value,0,2);
+const limit=(key,value)=>key==='tempo'?clamp(value,1,1000):key==='pan'?clamp(value,-1,1):clamp(value,0,2);
 function bezier(t,a,b){
   return 3*t*(1-t)*((1-t)*a+t*b)+t*t*t;
 }

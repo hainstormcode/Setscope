@@ -73,7 +73,7 @@ function parseXML(xml, detail=true,transfer=false) {
     counts:{audio:0,midi:0,group:0,return:0},notes:0,clips:0,disabled:0};
   let track,clip,plugin,lane,loc,scale,globalScale,root=false;
   const scenes=transfer==='scenes';
-  let slot=-1;
+  let slot=-1,send;
   if(transfer){
     info.settings={session:0,takes:0,envelopes:0,expression:0,disabledNotes:0,transport:{}};
     if(scenes)info.settings.scenes=[];
@@ -103,6 +103,7 @@ function parseXML(xml, detail=true,transfer=false) {
       if(n==='PerNoteEventList'||n==='MidiNoteEvent' && a.Probability!=null && a.Probability!=='1')x.expression++;
       if(n==='MidiNoteEvent' && ['false','0'].includes(a.IsEnabled))x.disabledNotes++;
       if(parent==='Transport' && a.Value!=null)x.transport[n]=str(a.Value);
+      if(parent==='SendsPre' && n==='SendPreBool' && isTrue(a.Value))(x.preFader??=[]).push(number(a.Id));
     }
     if(ignore) return;
     const v=a.Value;
@@ -132,9 +133,10 @@ function parseXML(xml, detail=true,transfer=false) {
     if(track && detail && stack[td+1]==='AutomationEnvelopes'){
       if(n==='AutomationEnvelope')envelope={points:[]};
       if(n==='PointeeId' && parent==='EnvelopeTarget' && envelope)envelope.id=v;
-      if((n==='FloatEvent'||(transfer && n==='EnumEvent')) && parent==='Events' && envelope && Number.isFinite(+a.Time) && Number.isFinite(+v)){
+      if((n==='FloatEvent'||(transfer && (n==='EnumEvent'||n==='BoolEvent'))) && parent==='Events' && envelope &&
+        Number.isFinite(+a.Time) && (n==='BoolEvent'||Number.isFinite(+v))){
         if(++pointCount>1500000)throw Error('Too many automation points to preview');
-        const point=[+a.Time,+v];
+        const point=[+a.Time,n==='BoolEvent'?+isTrue(v):+v];
         const curve=[+a.CurveControl1X,+a.CurveControl1Y,+a.CurveControl2X,+a.CurveControl2Y];
         if(curve.every(Number.isFinite))point.push(...curve);
         envelope.points.push(point);
@@ -168,6 +170,16 @@ function parseXML(xml, detail=true,transfer=false) {
     }
     if(transfer && n==='Target' && /^(Audio|Midi)(Input|Output)Routing$/.test(parent) && depth===td+3){
       track.routing??={};track.routing[parent]=str(v);
+    }
+    if(transfer && n==='TrackSendHolder' && grand==='Mixer' && depth===td+4){
+      track.sends??=[];
+      send={index:track.sends.length,level:0,enabled:true};
+      track.sends.push(send);
+    }
+    if(send && n==='EnabledByUser' && parent==='TrackSendHolder')send.enabled=isTrue(v);
+    if(send && parent==='Send'){
+      if(n==='Manual')send.level=number(v);
+      if(n==='AutomationTarget')targets['send'+send.index]=a.Id;
     }
     if(detail && n==='AutomationTarget' && grand==='Mixer' && depth===td+4 &&
       (parent==='Volume'||parent==='Pan'||(transfer && ['Tempo','TimeSignature','Speaker'].includes(parent)))){
@@ -264,6 +276,7 @@ function parseXML(xml, detail=true,transfer=false) {
     stack.pop();
     const depth=stack.length;
     if(ignore) {if(depth+1===ignore) ignore=0;return;}
+    if(n==='TrackSendHolder')send=null;
     if(n==='AutomationEnvelope' && envelope){
       if(envelope.id!=null && envelope.points.length)envelopes.set(envelope.id,envelope.points);
       envelope=null;
@@ -298,6 +311,11 @@ function parseXML(xml, detail=true,transfer=false) {
       clip=null;
     }
     if(track && depth===td) {
+      if(transfer){
+        const mapped=new Set(Object.values(targets));
+        const other=[...envelopes].filter(([id])=>!mapped.has(id));
+        if(other.length)track.otherEnvelopes=Object.fromEntries(other);
+      }
       for(const [key,id] of Object.entries(targets)){
         const points=envelopes.get(id);
         if(points){

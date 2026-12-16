@@ -57,11 +57,12 @@ async function exercise(){
     drag($('.row.selected'),'dragstart');drag(flTab,'dragover');drag(flTab,'drop');
   }
   await until(()=>$('#conversion .report'),'Review Live to FL');
-  if(!$('#conversion .report').textContent.includes('rendered WAVs'))throw Error('Missing warp report');
+  const review=$('#conversion .report').textContent;
+  if(!review.includes('rendered WAVs')||!review.includes('4 linear warps')||!review.includes('5 editable FL automation clips'))throw Error('Missing automation or warp report');
   $('#conversion .primary').click();
   await until(()=>$('#conversion .reveal'),'Write FL Studio copy');
   $('#conversion .primary').click();
   await until(()=>$('.fl .track') && $('#message').hidden,'FL Studio copy playback view');
-  if($('#missing') || all('.marker').length!==result.markers || all('.track').length!==17)throw Error('Converted FL layout');
+  if($('#missing') || all('.marker').length!==result.markers || all('.track').length!==22)throw Error('Converted FL layout');
   return {...result,converted:true};
 }

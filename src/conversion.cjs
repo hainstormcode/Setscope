@@ -5,7 +5,9 @@ const {createHash}=require('node:crypto');
 const {readSet,fileInfo}=require('./als.cjs');
 const {readFLP}=require('./flp.cjs');
 const {resolveMedia,readWindow}=require('./media.cjs');
-const {noteParts,clamp,pitch}=require('../ui/timing.mjs');
+const {noteParts,clamp,pitch,warpPoint}=require('../ui/timing.mjs');
+const {flAutomation}=require('./fl-controls.cjs');
+const {toMixer,toLive}=require('./routing.cjs');
 const {writeALS}=require('./write-als.cjs');
 const {writeFLP}=require('./write-flp.cjs');
 const {decode,preset}=require('./vst3.cjs');
@@ -48,12 +50,14 @@ function plan(file){
     if(!/^\.(wav|wave|aif|aiff|aifc|flac|mp3|ogg|m4a|aac|opus|wma)$/i.test(ext)){
       missing.push(path.basename(m.path));assets.push(null);continue;
     }
-    assets.push({relative:prefix+(id+1)+'-'+safe(path.basename(m.path,ext))+(m.meta.oggOffset?'.ogg':ext),
+    assets.push({relative:prefix+(id+1)+'-'+safe(path.basename(m.path,ext))+(m.meta.oggOffset?'.ogg':m.meta.extension||ext),
       size:m.meta.size||stat.size,frames:m.meta.frames,rate:m.meta.rate,source:m.path,ogg:m.meta.oggOffset?m:null});
   }
   if(missing.length)warnings.push('Missing or unsupported recordings are omitted. Relink before converting to include '+names(missing)+'.');
   if(rack.length)warnings.push('Reassign rack samples manually for '+names(rack.map(c=>c.name))+'. Available recordings are copied into Samples/Imported.');
   if(media.some(m=>m.meta.oggOffset))warnings.push('Vorbis audio inside WAV containers is extracted as .ogg without re-encoding.');
+  if(media.some(m=>!m.meta.oggOffset&&m.meta.extension&&m.meta.extension!==path.extname(m.path).toLowerCase()))
+    warnings.push('Mislabeled compressed recordings use the correct .ogg or .flac extension in the copy.');
   if(media.some(m=>m.meta.encoded&&!m.meta.oggOffset))warnings.push('Compressed recordings are copied unchanged. Check codec support and clip lengths in the destination.');
   const registry=new Map();
   function register(f,t){
@@ -86,6 +90,7 @@ function plan(file){
   }
   const effects=new Map();
   if(fl){
+    flAutomation(d,warnings);
     for(const f of d.pluginData)if(f.insert!=null){
       if(!effects.has(f.insert))effects.set(f.insert,[]);
       effects.get(f.insert).push(f);
@@ -94,7 +99,7 @@ function plan(file){
     p.masterMix=settings.mixer[0]||{};
   }
   const sourceTracks=[],used=new Set(),renders=new Map();
-  let noteCount=0,ignored=0,warps=0,unsupported=0,expanded=0,automation=0,levels=0;
+  let noteCount=0,ignored=0,warps=0,unsupported=0,expanded=0,nativeStretch=0,levels=0;
   let bytes=assets.reduce((n,a)=>n+(a?.size||0),0);
   if(fl&&!d.clips && d.patterns.some(x=>x.notes.length)){
     let start=0;
@@ -116,11 +121,11 @@ function plan(file){
   }
   for(const t of d.tracks){
     const source={id:t.id,name:t.name,type:t.type,group:t.group,grouped:t.grouped,volume:t.volume,pan:t.pan,muted:t.muted,routing:t.routing,
-      automation:t.automation,devices:t.devices,clips:[]};
+      automation:t.automation,otherEnvelopes:t.otherEnvelopes,sends:t.sends,devices:t.devices,clips:[]};
     sourceTracks.push(source);
     if(t.type==='main'){
       p.master=embed(t.plugins,'Main',false);
-      p.masterMix={volume:t.muted?0:t.volume,pan:t.pan};
+      p.masterMix={volume:t.volume,pan:t.pan,muted:t.muted};
       continue;
     }
     const lanes=[];
@@ -132,12 +137,11 @@ function plan(file){
       if(tracks.length>=(fl?1024:500))throw Error('Too many destination tracks. Split the arrangement into smaller projects.');
       const ch=fl?t.channels.find(x=>x.id===channel):null;
       const label=t.name+(lanes.length?' · '+(ch?.name||kind)+' '+(lanes.length+1):'');
-      const list=fl?[ch?.plugin,...(ch?.insert?effects.get(ch.insert)||[]:[])].filter(Boolean):
+      const list=fl?[ch?.plugin].filter(Boolean):
         tracks.length<125?t.plugins:t.plugins.filter(f=>registry.get(f)?.state?.instrument);
       const vst=embed(list,label,kind==='midi');
-      const mix=ch?.insert?settings.mixer[ch.insert]:null;
-      const row={type:kind,name:label,channel,volume:(ch?.volume??t.volume??1)*(mix?.volume??1),
-        pan:clamp((ch?.pan??t.pan??0)+(mix?.pan??0),-1,1),
+      const row={type:kind,name:label,channel,volume:ch?.type===5?1:ch?.volume??t.volume??1,
+        pan:ch?.type===5?0:ch?.pan??t.pan??0,sourceId:t.id,insert:ch?.insert,automation:ch?.automation,
         muted:!!t.muted||ch?.enabled===false,group:t.group,color:t.color,tint:t.tint,laneHeight:t.laneHeight,vst,clips:[]};
       tracks.push(row);lanes.push(row);return row;
     }
@@ -145,10 +149,11 @@ function plan(file){
       if(!(c.end>c.start) || c.start<0 || c.end>1000000)throw Error('Invalid or unsupported clip time in '+t.name+'.');
       const {name,kind,start,end,disabled,offset,loopStart,loopEnd,loop,warp,warped,warpMode,coarse,fine,gain,channel,pattern,points}=c;
       source.clips.push({name,kind,start,end,disabled,offset,loopStart,loopEnd,loop,warp,warped,warpMode,coarse,fine,gain,channel,pattern,points,
-        recording:assets[c.media]?.relative});
+        recording:assets[c.media]?.relative,trimEnd:c.trimEnd});
       const clip={kind,name,start,end,disabled,color:c.color,tint:c.tint};
+      if(fl&&c.channel!=null&&t.channels.find(ch=>ch.id===c.channel)?.automation?.speaker)clip.disabled=c.itemMuted;
       if(loop)expanded++;
-      if(kind==='automation'){automation++;continue;}
+      if(kind==='automation')continue;
       if(kind==='midi'){
         used.add(pattern);
         const parts=new Map();
@@ -168,23 +173,44 @@ function plan(file){
         const row=lane(kind,channel,start);
         if(fl){
           const stretch=t.channels.find(ch=>ch.id===channel)?.stretch;
-          if(stretch && (stretch.beats||stretch.cents||stretch.multiplier!==1)){
-            if(!h.frames)unsupported++;
+          if(stretch && (stretch.beats||stretch.cents||Math.abs(stretch.multiplier-1)>.0001||stretch.start||stretch.skip||stretch.length<1)){
+            if(!h.frames&&c.trimEnd>offset){
+              // Some compressed clips have no usable duration metadata.
+              // A saved Playlist trim pair still anchors the played region.
+              clip.warped=true;clip.warp=[[0,offset],[end-start,c.trimEnd]];
+              clip.offset=0;clip.warpMode=stretch.mode===0&&!stretch.cents?3:4;
+              clip.coarse=clamp(Math.trunc(stretch.cents/100),-48,48);
+              clip.fine=stretch.cents%100;warps++;
+            }else if(!h.frames)unsupported++;
             else{
-              const duration=h.frames/h.rate;
+              const full=h.frames/h.rate,duration=full*(stretch.length||1);
               const beats=(stretch.beats||duration/spb)*stretch.multiplier;
-              clip.warped=true;clip.warp=[[0,0],[beats,duration]];
+              const first=full*(stretch.start||0)+duration*(stretch.skip||0);
+              clip.warped=true;clip.warp=[[0,first],[beats,first+duration]];
+              clip.warpMode=stretch.mode===0&&!stretch.cents?3:4;
               clip.offset=offset*beats/duration;
               clip.coarse=clamp(Math.trunc(stretch.cents/100),-48,48);
               clip.fine=stretch.cents%100;warps++;
             }
           }
         }else{
-          if(row.volume*gain>1)levels++;
-          if(warped||loop||pitch(c)!==1){
-            if(h.encoded){unsupported++;clip.offset=warped?clip.offset*spb:clip.offset;}
+          if(gain>1.815)levels++;
+          const src=loopStart+offset;
+          const [first,slope]=warpPoint(c,src,spb);
+          const [last]=warpPoint(c,src+end-start,spb);
+          const duration=h.frames?h.frames/h.rate:c.frames/c.hz;
+          const beats=duration/slope,cents=coarse*100+fine;
+          const linear=warped && !loop && first>=-1e-7 && slope>0 && beats>=1/192 && beats<87381 &&
+            Math.abs(cents)<=1200 && Math.abs(first+slope*(end-start)-last)<1e-6 &&
+            warp.every(([x,y])=>x<=src||x>=src+end-start||Math.abs(first+(x-src)*slope-y)<1e-6);
+          if(linear){
+            clip.offset=Math.max(0,first);clip.seconds=last-first;
+            clip.stretch={beats,cents:warpMode===3?0:Math.round(cents),mode:warpMode===3?0:-2};
+            nativeStretch++;
+          }else if(warped||loop||pitch(c)!==1){
+            if(h.encoded){unsupported++;clip.offset=warped?Math.max(0,first):clip.offset;}
             else{
-              const key=JSON.stringify([c.media,end-start,offset,loopStart,loopEnd,loop,warp,warped,coarse,fine]);
+              const key=JSON.stringify([c.media,end-start,offset,loopStart,loopEnd,loop,warp,warped,warpMode,coarse,fine]);
               if(!renders.has(key)){
                 const size=Math.round((end-start)*spb*h.rate)*Math.min(2,h.channels)*4;
                 if(size<1||size>0xffffff00)throw Error('Audio clip exceeds WAV size limits in '+t.name);
@@ -193,15 +219,21 @@ function plan(file){
                 renders.set(key,a);assets.push(a);
               }
               clip.asset=renders.get(key);clip.offset=0;warps++;
+              if(warped)clip.stretch={beats:end-start,cents:0,mode:warpMode===3?0:-2};
             }
           }
         }
         row.clips.push(clip);
       }
     }
-    if(!lanes.length)lane(t.type==='midi'?'midi':'audio',t.channels?.[0]?.id,0);
+    if(!lanes.length&&(!fl||t.type!=='automation')){
+      const empty=lane(t.type==='midi'?'midi':'audio',t.channels?.[0]?.id,0);
+      empty.placeholder=fl&&!t.clips.length&&!t.channels?.length;
+    }
   }
   if(!tracks.length)throw Error('No convertible tracks were found.');
+  if(fl)toLive(p,settings.mixer,effects,embed);
+  else toMixer(p,d);
   const clips=tracks.reduce((n,t)=>n+t.clips.length,0);
   if(!clips && (d.clips||settings.session))throw Error('No transferable arrangement clips. Check missing samples or move Session clips to Arrangement first.');
   if(bytes>32*1024**3)throw Error('The project copy would exceed 32 GiB. Export smaller sections.');
@@ -214,12 +246,12 @@ function plan(file){
   if(!fl && d.devices.length)warnings.push('Live devices and racks need rebuilding. '+names(d.devices)+'.');
   const silent=tracks.filter(t=>t.type==='midi' && t.clips.length && !t.vst.some(s=>s.instrument));
   if(silent.length)warnings.push('Assign instruments to hear MIDI on '+names(silent.map(t=>t.name))+'. Setscope’s preview synths are not part of the export.');
-  if(warps)warnings.push(warps+(fl?' stretched clips use linear Live warp markers. Check offsets, pitch and stretch mode.':
+  if(nativeStretch)warnings.push(nativeStretch+' linear warps use editable FL stretch time and source trims. Check transients and pitch mode.');
+  if(warps)warnings.push(warps+(fl?' stretched clips use editable Live warp markers. Check offsets, pitch and stretch mode.':
     ' warped, looped or pitched clips use rendered WAVs at the saved tempo. Original audio is included and editable warp markers are recorded in Conversion.json. Stretch algorithms, transients and multichannel audio may differ.'));
   if(unsupported)warnings.push(unsupported+' encoded clips lose their stretch, loop or pitch settings. Check offsets manually.');
-  if(automation||settings.envelopes)warnings.push((automation||settings.envelopes)+' automation clips or envelopes are not applied. Static values are used. Available points are listed in Conversion.json.');
   if(fl){
-    if(Object.keys(settings.mixer).length)warnings.push('Channel and insert levels are combined. Main level and pan are approximated. Rebuild sends, shared buses and mixer routing using the report.');
+    if(d.patterns.some(p=>p.events))settings.patternEvents=d.patterns.filter(p=>p.events).map(({id,events})=>({id,events}));
     if(settings.shuffle)warnings.push('Saved swing amount '+settings.shuffle+' is recorded in Conversion.json only.');
     const unused=d.patterns.filter(x=>x.notes.length&&!used.has(x.id));
     if(unused.length){
@@ -227,25 +259,27 @@ function plan(file){
       warnings.push('Unplaced patterns are stored in Conversion.json only. '+names(unused.map(x=>x.name))+'.');
     }
     if(settings.arrangements.length>1)warnings.push('Only the selected Playlist arrangement is exported. '+d.arrangement+'.');
-    warnings.push('Patterns become independent clips. Channels and overlaps may split into adjacent Live tracks. Empty automation lanes keep their names. Colors use the nearest Live swatch.');
+    warnings.push('Patterns become independent clips. Channels and overlaps may split into adjacent Live tracks. Automation moves onto its destination tracks. Colors use the nearest Live swatch.');
   }else{
     if(settings.scenes)warnings.push('Session-only set. '+settings.session+' clips are laid out in scene order. Each scene lasts for its longest clip rounded up to a bar. Launch actions and scene tempo changes are omitted.');
     else if(settings.session)warnings.push(settings.session+' Session clips are outside the Arrangement and omitted.');
     if(settings.takes)warnings.push(settings.takes+' clips in take lanes are omitted.');
     if(settings.disabledNotes||settings.expression)warnings.push(settings.disabledNotes+' disabled notes are omitted. '+settings.expression+' expression or probability entries are simplified.');
-    if(d.counts.group||d.counts.return)warnings.push(d.counts.group+' groups and '+d.counts.return+' returns become named Playlist rows. Nested groups and bus processing need rebuilding.');
+    if(d.counts.group||d.counts.return)warnings.push(d.counts.group+' groups and '+d.counts.return+' returns become named mixer inserts. Check send levels and bus processing.');
     if(d.key)warnings.push('Scale '+d.key+' is recorded in Conversion.json only.');
-    if(levels||tracks.some(t=>t.volume>1)||p.masterMix?.volume>1.25)warnings.push('Channel levels above unity and the main fader above 125% are capped. Check the mix.');
-    warnings.push('Each MIDI clip becomes a pattern. Times are rounded to 960 ticks per beat. Audio gain is combined with channel volume. Only the first 125 tracks get dedicated mixer inserts.');
+    if(levels||tracks.some(t=>t.volume>1.9)||p.masterMix?.volume>1.9)warnings.push('Levels above the FL channel or mixer maximum are capped. Check the mix.');
+    warnings.push('Each MIDI clip becomes a pattern. Times are rounded to 960 ticks per beat. Only the first 125 tracks get dedicated mixer inserts.');
   }
   if(expanded)warnings.push(expanded+' looping clips are expanded to their arranged lengths.');
   if(ignored)warnings.push(ignored+' notes outside the MIDI pitch range are omitted.');
-  warnings.push('Only the starting tempo and meter transfer. Check tempo changes, song loop, swing, tuning, fades, groove, note expression, mixer levels, sends, sidechains and routing manually. Other host-specific settings stay in the source.');
+  warnings.push('Only the starting meter transfers. Check song loop, swing, tuning, fades, groove, note expression, hardware and sidechain routing manually. Host-specific settings stay in the source.');
   const summary=tracks.length+' tracks · '+clips+' clips · '+(noteCount-ignored).toLocaleString('en-US')+' notes · '+locators.length+
     ' markers · '+bpm+' BPM · '+num+'/'+den+' · '+Math.ceil(bytes/1048576)+' MB audio';
   const review={from,to,name,summary,warnings};
-  const report={...review,source:{version:d.version,meter:d.meter,key:d.key,bpm:d.bpm,settings,tracks:sourceTracks,
-    channels:d.channels?.map(({id,name,insert,stretch,pan,volume})=>({id,name,insert,stretch,pan,volume,
+  const report={...review,destination:tracks.map(({name,group,insert,routes,sends,automation,output,clips})=>({name,group,insert,routes,sends,output,
+    envelopes:Object.keys(automation||{}),targets:clips.filter(c=>c.address).map(c=>c.address)})),
+    source:{version:d.version,meter:d.meter,key:d.key,bpm:d.bpm,settings,tracks:sourceTracks,
+    channels:d.channels?.map(({id,name,insert,stretch,pan,volume,automation})=>({id,name,insert,stretch,pan,volume,automation,
       sample:assets[rack.find(c=>c.channel===id)?.media]?.relative}))},
     plugins:plugins.map(({state,raw,...meta})=>({...meta,uid:state?.uid.toString('hex')}))};
   return {p,review,report,assets:assets.filter(Boolean),plugins,digest:hash.digest('hex')};
