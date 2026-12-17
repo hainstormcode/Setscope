@@ -2,7 +2,7 @@
 
 Setscope is an app designed to solve the issue of "shoot...which project file was this song again?", by letting you filter by things such as which plugins are in the project, bpm range, number of tracks, and much more (pretty much anything about the file). It also has an entire engine for super quickly seeing an interactive rendering of what the project looks and sounds like, with lightweight synthesis that gives you a demo of any song on your hard drive, loaded in the blink of an eye!
 
-Setscope is an offline explorer, read-only sketch player and project converter for Ableton Live Sets (`.als`) and FL Studio projects (`.flp`) on macOS and Windows.
+Setscope is an offline explorer, read-only sketch player and project converter for Ableton Live Sets (`.als`), FL Studio projects (`.flp`) and Logic Pro packages (`.logicx`) on macOS and Windows.
 
 ## Start here
 
@@ -12,15 +12,25 @@ Setscope is an offline explorer, read-only sketch player and project converter f
 
 An empty library opens with a full-window scan prompt. Choose **Scan disks** for mounted, accessible volumes on macOS or accessible drive letters on Windows. **Choose folder** limits the scan to selected folders. **Explore example sets** opens a separate synthesized demo library. Stop keeps projects already indexed. Refresh repeats the last completed disk or folder scan. If you have only used drag and drop, it repeats the last supported drop.
 
-**Drag in projects.** Drop one or more `.als` or `.flp` files or folders from Finder or File Explorer onto the welcome screen or library. A file adds just that project and selects it in its DAW tab. A folder includes its subfolders. Drops update changed projects, skip unchanged files, and keep existing entries and favorites. Extract ZIPs first. Dragging a row already inside Setscope onto another DAW tab still opens conversion review.
+**Drag in projects.** Drop one or more `.als`, `.flp` or `.logicx` projects or folders from Finder or File Explorer onto the welcome screen or library. A file adds just that project and selects it in its DAW tab. A folder includes its subfolders. Drops update changed projects, skip unchanged files, and keep existing entries and favorites. Extract ZIPs first. Dragging a row already inside Setscope onto the Ableton Live or FL Studio tab opens conversion review when that format is a supported destination.
 
 The top bar shows a tab for each project format found in your index. Each tab has its own list, favorites, backups and search results. Use **Add folder** to expand the index. Settings shows skipped paths and switches between the examples and your library.
 
+**Right-click a project** and choose **Show in Finder** on macOS or **Show in File Explorer** on Windows. **Remove from Setscope** hides that path across restarts, refreshes and folder scans. The original stays on disk. Drop the individual project back into Setscope to restore it with its favorite and preview history. Clearing the local index also clears the list of hidden paths.
+
 **Source projects stay read-only.** Scanning reads project metadata and preview reads referenced media. Only an explicit conversion writes a new project folder. Reveal selects the file in Finder or Explorer. The app stores its SQLite index, favorites, preview dates and preferences in the user's application data directory. Clearing the index affects only the local catalog. Reads may update access timestamps and download online-only files. The scanner skips symbolic links, unavailable folders and some duplicate or virtual system mounts.
+
+## Logic Pro
+
+Drop the `.logicx` package or scan the folder containing it. On Windows, keep the extracted directory structure intact, including the `.logicx` directory name. Setscope treats a package as one project, reads the active alternative, and skips internal backups. The Size column measures project data and metadata, excluding recordings. Search by track, region, plug-in and marker names, or filter by key, tempo and track count.
+
+The Logic Pro tab previews MIDI regions in green and audio in blue. Keep recordings in the package’s Media/Audio Files folder or the project’s adjacent Audio Files folder. Uncompressed PCM CAF recordings are supported. Missing audio is listed separately. The preview uses synthesized MIDI, a neutral mix and the starting tempo. It skips Logic instruments, processing, automation and Flex timing. Repeats, tempo changes and advanced region edits may sound different. Support is experimental and tested with Logic Pro 12.4 projects. When the arrangement cannot be read, Setscope shows available metadata and a warning.
+
+**Convert project** offers Ableton Live or FL Studio as destinations for a Logic import. It copies supported regions, notes and available recordings. PCM CAF recordings become WAV files using up to two channels. Reassign instruments and rebuild the mix in the destination. Setscope cannot create or edit native Logic projects.
 
 ## Convert a project
 
-1. Select a project and click **Convert project** in the top right. If both DAWs are visible, drag a project row onto the other tab to open the same review. The button also works when you have files from only one DAW.
+1. Select a project and click **Convert project** in the top right. If the destination is visible, drag a project row onto its tab to open the same review. The button also works when you have files from only one DAW.
 2. Check the source, destination, clip counts and conversion warnings. Scroll the report to see the affected instruments and recordings. **Choose another file** can select a project from outside the index. Cancel leaves the original and the library unchanged.
 3. Choose **Convert to Ableton Live** or **Convert to FL Studio**, then choose a parent folder. Setscope creates a new folder and adds a number if the name is taken. It checks the exported clip count, indexes the new copy and opens its tab. **Reveal file** opens its location.
 4. Open the copy in the destination DAW and check playback. Share the entire folder so recordings and presets travel with the project. Review assets, embedded file paths and rights to samples before sharing. Only open trusted projects and presets. Setscope does not load plug-ins, but the receiving DAW may.

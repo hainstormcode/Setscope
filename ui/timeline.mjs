@@ -80,6 +80,7 @@ export class Timeline {
   }
   load(set){
     this.fl=set.format==='flp';
+    this.logic=set.format==='logicx';
     this.set=set;this.picked=null;this.zoom=1;this.lastText=null;this.lastBeat=null;
     $('#curves').hidden=!set.tracks.some(t=>t.automation);
     this.axes=new Map();this.children=new Map();this.depths=new Map();
@@ -133,6 +134,7 @@ export class Timeline {
     this.grid=timelineGrid(this.scale,this.set.barsize,this.set.meter);
     $('#minus').disabled=this.zoom===1;$('#plus').disabled=this.zoom===128;
     $('#noClips').hidden=!!this.player.duration;
+    $('#noClips').textContent=this.set.warning||'No arrangement clips';
     $('#lanehead small').textContent=this.set.tracks.length+' lanes';
     $('#needle').style.marginLeft=$('#startPoint').style.marginLeft=this.fl?this.sc.offsetLeft+'px':'';
     $('#needle').style.height=($('#ruler').offsetHeight+this.h)+'px';
@@ -144,7 +146,7 @@ export class Timeline {
     const tracks=this.set.tracks;
     $('#labels>div').innerHTML=this.lanes.map(({track:t,h,index:i})=>{
       if(this.fl)return flLabel(t,i,h,this.picked===t,audible(tracks,t));
-      const c=color(t.color),type=({audio:'wave',midi:'keys',group:'group',return:'return',main:'volume'})[t.type];
+      const c=t.tint||color(t.color),type=({audio:'wave',midi:'keys',group:'group',return:'return',main:'volume'})[t.type];
       const name=t.name,depth=Math.min(4,this.depths.get(t));
       const pan=mixValue(t,'pan',this.beat),value=panLabel(pan);
       const drum=t.voice?'<button class="drum '+(t.drum?'on':'')+'" aria-pressed="'+t.drum+'" title="'+esc(name)+' · '+t.voice+' preview. Click for '+(t.drum?'sawtooth':t.voice)+'">'+icon('drum',14)+'</button>':icon(type,13);
@@ -215,9 +217,9 @@ export class Timeline {
     const set=this.set;
     if(!set)return;
     const list=set.locators;
-    const title=this.fl?'Markers':'Locators';
+    const title=this.fl||this.logic?'Markers':'Locators';
     if(!list.length)return this.dialog(title,'<p>This project has no saved '+title.toLowerCase()+'.</p>');
-    const prompt=this.fl?'Find a marker':'Find a locator';
+    const prompt=this.fl||this.logic?'Find a marker':'Find a locator';
     this.dialog(title+' · '+list.length,'<label class="search locatorSearch">'+icon('search')+
       '<input id="locatorQuery" type="search" aria-label="'+prompt+'" placeholder="'+prompt+'" autocomplete="off">'+
       '<small id="matchCount" aria-live="polite"></small></label><div id="locatorList"></div>');
@@ -291,17 +293,17 @@ export class Timeline {
     const readout=$('#readout');
     if(t) {
       readout.innerHTML=icon('plug',14)+'<b>'+esc(t.name)+'</b><span class="note">'+esc(t.plugins.map(p=>p.name).join(' · ')||'No plug-ins')+
-        '</span><button class="clearSelection">Back to '+(this.fl?'Playlist':'locators')+'</button>';
+        '</span><button class="clearSelection">Back to '+(this.fl?'Playlist':this.logic?'markers':'locators')+'</button>';
     }else if(this.fl){
       readout.innerHTML=icon('flag',13)+'<b>'+esc(l?.name||this.set.arrangement)+'</b><span class="note">'+
         (this.set.patternMode?'Pattern loop · L to return to song':'Read-only Playlist · L for pattern · Alt+P for picker')+
         '</span><span>Space  Play / stop &nbsp; Ctrl+Space  Pause</span>';
     }else{
       readout.innerHTML=icon('flag',13)+'<b>'+esc(l?(l.name||'Locator '+(i+1)):'Arrangement')+
-        '</b><span class="note">'+(l?'':this.set.locators.length?'Select a flag to jump to a section':'No saved locators')+
+        '</b><span class="note">'+(l?'':this.set.locators.length?'Select a flag to jump to a section':this.logic?'No saved markers':'No saved locators')+
         '</span><span>Space  Play / pause</span>';
     }
-    readout.title=t?t.name:(l?.name||(this.fl?'Find markers':'Find locators (L)'));
+    readout.title=t?t.name:(l?.name||(this.fl||this.logic?'Find markers':'Find locators (L)'));
   }
   redraw(){if(this.frame)return;this.frame=requestAnimationFrame(()=>{this.frame=null;this.draw();});}
   drawOverview(){

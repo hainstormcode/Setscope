@@ -22,7 +22,7 @@
 #daws{display:flex;align-self:stretch;flex:none;margin-right:6px}
 #daws button{width:auto;height:100%;border-radius:0;border-bottom:3px solid transparent;padding:3px 15px 0;font-size:14px;color:var(--dim);font-weight:600}
 #daws [aria-selected=true]{background:#ffffff08;color:var(--paper);border-color:var(--signal)}
-#daws.dragging [aria-selected=false]{background:#ff774928;border-color:var(--signal)}
+#daws.dragging [aria-selected=false]:not([data-daw=logicx]){background:#ff774928;border-color:var(--signal)}
 #daws.dragging .over{background:var(--signal);color:var(--base)}
 #fileDrop{position:fixed;inset:0;z-index:110;pointer-events:none;display:grid;place-items:center;background:#14151493;box-shadow:inset 0 0 0 3px var(--signal)}
 #fileDrop>div{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:4px 14px;background:var(--base);padding:18px 24px;border-left:4px solid var(--signal);box-shadow:0 8px 32px #0006}
@@ -45,4 +45,18 @@
   #daws button{padding-inline:9px;font-size:13px}
   #top .search kbd,#top .fill{display:none}
   #top>button.outline{padding-inline:7px}
+}
+#daws [data-daw=logicx][aria-selected=true]{border-color:#70c761}
+.logic .track{background:#3e4045;border-bottom-color:#27282b}
+.logic .track:hover,.logic .track.picked{background:#53555b}
+.logic .trackName{background:transparent;color:#f0f1f4;border-left:4px solid var(--track)}
+.logic .track .solo.on{background:#ffdb55;color:#24211a}
+.logic .track .mute.on{background:#59b8ef;color:#20252b}
+.logic #musical,.logic #clock{color:#e6f3ff;background:#20262c}
+@media(max-width:1150px){
+  #daws button{padding-inline:8px;font-size:13px}
+  #top{gap:5px}
+  #top #convert{padding-inline:9px;font-size:12px}
+  #top .search{min-width:110px}
+  #top .search kbd{display:none}
 }

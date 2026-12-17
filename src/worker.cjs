@@ -5,7 +5,8 @@ const fs=require('node:fs');
 const {readSet,fileInfo}=require('./als.cjs');
 const {readFLP}=require('./flp.cjs');
 const {resolveMedia}=require('./media.cjs');
-const readProject=(file,detail=false)=>/\.flp$/i.test(file)?readFLP(file,detail):readSet(file,detail);
+const {isLogic,bundle,readLogic}=require('./logic.cjs');
+const readProject=(file,detail=false,source)=>isLogic(file)?readLogic(file,detail,source):/\.flp$/i.test(file)?readFLP(file,detail):readSet(file,detail);
 
 function roots(){
   if(process.platform==='win32') {
@@ -32,16 +33,22 @@ function scan(){
   }
   const project=name=>/\.(als|flp)$/i.test(name) && !name.startsWith('._');
   function index(file,direct=false){
+    if(w.excluded?.has(file))return;
     const old=cache.get(file);cache.delete(file);
     let stat;
     try{stat=fs.statSync(file);} catch{stats.skipped++;return;}
+    let source,error;
+    if(isLogic(file)){
+      try{source=bundle(file);stat=source.stat;}catch(e){error=e;}
+    }
     stats.found++;
     if(direct)focus??=file;
-    if(old && old[0]===stat.mtimeMs && old[1]===stat.size && !old[2] && !old[3]) {
+    if(!error && old && old[4]===source?.stamp && old[0]===stat.mtimeMs && old[1]===stat.size && !old[2] && !old[3]) {
       return;
     }
     const row=fileInfo(file,stat);
-    try{Object.assign(row,readProject(file));stats.parsed++;}
+    if(source)row.stamp=source.stamp;
+    try{if(error)throw error;Object.assign(row,readProject(file,false,source));stats.parsed++;}
     catch(e){
       // Keep the last good metadata if a drive or access permission changed mid-scan.
       if(old && !old[2] && ['EACCES','EPERM','EIO','ENOENT','ENODEV'].includes(e.code)){
@@ -61,8 +68,8 @@ function scan(){
   if(drop)for(const target of new Set(w.folders)){
     let stat;
     try{stat=fs.lstatSync(target);}catch{stats.skipped++;continue;}
-    if(stat.isDirectory())pending.push(target);
-    else if(stat.isFile() && project(path.basename(target))){
+    if(stat.isDirectory() && !isLogic(target))pending.push(target);
+    else if((stat.isDirectory() && !path.basename(target).startsWith('._')) || (stat.isFile() && project(path.basename(target)))){
       explicit.add(target);
       index(target,true);
     }else{stats.skipped++;continue;}
@@ -73,6 +80,10 @@ function scan(){
     const dir=pending.pop();
     if(seen.has(dir)) continue;
     seen.set(dir,false);
+    if(isLogic(dir)){
+      if(!explicit.has(dir) && !path.basename(dir).startsWith('._'))index(dir);
+      continue;
+    }
     if(fromRoot && ['/dev','/net','/proc','/sys','/System/Volumes/Data','/System/Volumes/Preboot','/System/Volumes/VM'].includes(dir))continue;
     let entries;
     try{entries=fs.readdirSync(dir,{withFileTypes:true});}catch{stats.skipped++;continue;}
@@ -99,10 +110,10 @@ function scan(){
 try{
   if(w.op==='scan') scan();
   else if(w.op==='review'){
-    const {review,digest}=require('./conversion.cjs').plan(w.file);
+    const {review,digest}=require('./conversion.cjs').plan(w.file,w.target);
     port.postMessage({review,digest});
   }else if(w.op==='convert'){
-    require('./conversion.cjs').convert(w.file,w.parent,w.digest)
+    require('./conversion.cjs').convert(w.file,w.parent,w.digest,w.target)
       .then(row=>port.postMessage(row),err=>port.postMessage({fatal:err.message}));
   }
   else if(w.op==='detail') {

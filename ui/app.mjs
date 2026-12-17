@@ -65,7 +65,7 @@ for(const [key,label] of Object.entries(formats)){
   const tab=document.createElement('button');
   tab.dataset.daw=key;tab.setAttribute('role','tab');
   tab.setAttribute('aria-controls','shell');tab.textContent=label;
-  tab.title='Drop a project here to convert to '+label;
+  tab.title=key==='logicx'?'Browse Logic Pro projects':'Drop a project here to convert to '+label;
   tab.onclick=()=>{if(key!==daw)switchTab(key);};
   tab.onkeydown=e=>{
     if(e.key==='ArrowRight'||e.key==='ArrowLeft'){
@@ -75,13 +75,13 @@ for(const [key,label] of Object.entries(formats)){
     }
   };
   tab.ondragover=e=>{
-    if(!dragged || key===format(dragged))return;
+    if(!dragged || key==='logicx' || key===format(dragged))return;
     e.preventDefault();e.dataTransfer.dropEffect='copy';tab.classList.add('over');
   };
   tab.ondragleave=()=>tab.classList.remove('over');
   tab.ondrop=e=>{
     e.preventDefault();
-    if(dragged && key!==format(dragged))review(dragged.file);
+    if(dragged && key!=='logicx' && key!==format(dragged))review(dragged.file,null,key);
     endDrag();
   };
   $('#daws').append(tab);
@@ -161,7 +161,7 @@ function renderPlugins(){
     '<label title="'+esc(p)+'"><input type="checkbox" value="'+esc(p)+'" '+(chosen.has(p)?'checked':'')+'><span>'+esc(p)+'</span><small>'+pluginCounts.get(p)+'</small></label>').join('')||'<small>No plug-ins found</small>';
 }
 function searchString(r){
-  return [r.name,r.dir,format(r)==='flp'?'FL Studio FLP':'Ableton Live ALS',r.version,r.key,r.bpm,...(r.trackNames||[]),...(r.plugins||[]),...(r.devices||[]),...(r.samples||[]),...(r.clipNames||[]),
+  return [r.name,r.dir,formats[format(r)],format(r),r.version,r.key,r.bpm,...(r.trackNames||[]),...(r.plugins||[]),...(r.devices||[]),...(r.samples||[]),...(r.clipNames||[]),
     ...(r.locators||[]).map(l=>l.name)].join(' ').toLowerCase();
 }
 function range(v,min,max){
@@ -259,7 +259,7 @@ function drawRows(){
       if(key==='bpm')text=displayBpm(r);
       if(key==='length')text=timeText(seconds(r));
       if(key==='locatorCount'){text=r.locators?.length??'—';title=r.locators?.map(l=>l.name).filter(Boolean).join(', ')||text;}
-      if(key==='bytes')text=size(r.bytes);
+      if(key==='bytes'){text=size(r.bytes);title=format(r)==='logicx'?'Active project data and metadata, excluding audio':text;}
       if(key==='instances')title=(r.plugins||[]).join(', ');
       if(key==='key')title=r.keySource;
       html+='<span class="'+key+'" title="'+esc(title)+'">'+esc(text|| (text===0?'0':'—'))+'</span>';
@@ -270,6 +270,19 @@ function drawRows(){
 }
 $('#grid').onscroll=()=>{if(!raf)raf=requestAnimationFrame(()=>{raf=0;drawRows();});};
 new ResizeObserver(drawRows).observe($('#grid'));
+$('#rows').oncontextmenu=e=>{
+  const row=e.target.closest('.row');
+  if(!row || demo)return;
+  e.preventDefault();
+  const project=filtered[+row.dataset.i];
+  if(project)api.projectMenu(project.file);
+};
+api.removed(file=>{
+  real.delete(file);
+  flush();
+  scanUI(loading);
+  notify('Removed from Setscope. Drop the project here to add it back.');
+});
 $('#rows').onclick=async e=>{
   const row=e.target.closest('.row');if(!row)return;
   const r=filtered[+row.dataset.i];if(!r)return;
@@ -327,30 +340,33 @@ async function select(r,retry=false){
 }
 function describe(){
   const d=details,r=active;
-  const isFL=d.format==='flp';
+  const isFL=d.format==='flp',logic=d.format==='logicx';
   const counts=isFL?[d.patternCount+' patterns',d.counts.audio+' audio lanes',d.counts.automation+' automation']:
-    ['audio','midi','group','return'].map(k=>d.counts[k]+' '+(k==='midi'?'MIDI':k));
+    (logic?['audio','midi']:['audio','midi','group','return']).map(k=>d.counts[k]+' '+(k==='midi'?'MIDI':k));
   const chips=d.plugins.slice(0,6).map(esc).join('  /  ');
   $('#details').innerHTML='<div class="title"><h2 title="'+esc(r.name)+'">'+esc(r.name)+'</h2>'+
     '<span class="metric">'+displayBpm(d)+' BPM</span><span class="metric" title="'+esc(isFL?d.version:d.keySource)+'">'+(isFL?'FL Studio':esc(d.key||'No key'))+'</span><span class="metric optional">'+d.meter+'</span><span class="metric">'+timeText(seconds(d))+'</span><div class="fill"></div>'+
     '<button id="about">'+icon('info')+' Details</button>'+(!r.example?'<button class="outline" id="reveal">'+icon('folder')+' Reveal</button>':'')+'</div>'+
-    '<div class="infoLine"><strong>'+d.trackCount+' tracks</strong>'+counts.map(s=>'<span class="kind">'+s+'</span>').join('')+
+    '<div class="infoLine"><strong>'+d.trackCount+' tracks</strong>'+(d.warning?'<span class="warn">'+esc(d.warning)+'</span>':'')+counts.map(s=>'<span class="kind">'+s+'</span>').join('')+
     '<strong class="pluginsLabel">'+d.plugins.length+' plug-ins</strong><div class="chips">'+chips+'</div>'+
     (d.missing.length?'<button class="warn" id="missing">'+icon('alert',14)+d.missing.length+' missing audio</button>':'')+'</div>';
   if($('#reveal'))$('#reveal').onclick=()=>api.reveal(r.file);
   if($('#missing'))$('#missing').onclick=()=>dialog('Unavailable audio','<p>These references could not be played. The other tracks are still available.</p><p>'+d.missing.map(esc).join('<br>')+'</p>');
-  $('#about').onclick=()=>dialog(r.name,'<p>'+esc(r.file)+'</p><p><strong>'+(isFL?'FL Studio ':'Live ')+esc(d.version||'version unknown')+'</strong> · '+size(r.bytes)+' · '+d.meter+' · '+esc(isFL?d.arrangement:d.keySource)+'</p>'+
-    '<p>'+d.clips+' arrangement clips · '+d.notes.toLocaleString()+' MIDI notes<br>'+d.locators.length+' locators · '+d.media.length+' available samples · '+d.missing.length+' missing</p>'+
+  $('#about').onclick=()=>dialog(r.name,'<p>'+esc(r.file)+'</p><p><strong>'+(formats[d.format]||'Ableton Live')+' '+esc(d.version||'version unknown')+'</strong> · '+size(r.bytes)+' · '+d.meter+' · '+esc(isFL?d.arrangement:d.keySource)+'</p>'+
+    '<p>'+d.clips+' arrangement clips · '+d.notes.toLocaleString()+' MIDI notes<br>'+d.locators.length+(logic||isFL?' markers · ':' locators · ')+d.media.length+' available samples · '+d.missing.length+' missing</p>'+
     '<p>Created &nbsp; '+fullDate(r.created)+'<br>Modified &nbsp; '+fullDate(r.modified)+'<br>Last preview &nbsp; '+fullDate(r.opened)+'<br>File access at indexing &nbsp; '+fullDate(r.accessed)+'</p>'+
     '<strong>'+d.plugins.length+' unique plug-ins · '+d.instances+' instances</strong><div class="group">'+d.plugins.map(p=>'<span class="chip">'+esc(p)+'</span>').join('')+'</div>'+
-    '<strong>'+(isFL?'Channel rack':'Live devices')+'</strong><p>'+esc(d.devices.join(', ')||'None')+'</p>');
+    (logic?'<strong>Alternative '+esc(d.variant)+'</strong><p>'+esc(d.warning)+' Preview uses the starting tempo and a neutral mix. Logic instruments, effects, automation and Flex processing are skipped.</p>':
+    '<strong>'+(isFL?'Channel rack':'Live devices')+'</strong><p>'+esc(d.devices.join(', ')||'None')+'</p>'));
 }
 function loadPlayer(view){
+  $('#inspector').classList.toggle('logic',view.format==='logicx');
+  const markers=['flp','logicx'].includes(view.format);
   timeline.scrub.cancel();timeline.set=null;player.load(view);timeline.load(view);
   $('#play').disabled=!player.duration;$('#stop').disabled=!player.duration;
-  $('#locators span').textContent=(view.format==='flp'?'Markers':'Locators')+' ('+view.locators.length+')';
+  $('#locators span').textContent=(markers?'Markers':'Locators')+' ('+view.locators.length+')';
   $('#locators').disabled=!!view.patternMode;
-  $('#locators').title=view.format==='flp'?'Find markers':'Find locators (L)';
+  $('#locators').title=markers?'Find markers':'Find locators (L)';
   $('#clock span').textContent=timeText(player.duration*player.spb);
   updatePlayer();
 }
@@ -442,16 +458,17 @@ function scanUI(busy){
   loading=busy;$('#status').hidden=!busy;
   for(const b of $$('#welcome button'))b.disabled=busy;
   $('#startTitle').textContent=busy?'Looking for projects…':lastScan&&!real.size?'No projects found':'Find your projects';
-  $('#startCopy').textContent=lastScan&&!real.size&&!busy?'Try another folder or drop an .als or .flp file here. Extract zipped projects first.':'Drop Ableton Live or FL Studio projects and folders here, or scan your drives.';
+  $('#startCopy').textContent=lastScan&&!real.size&&!busy?'Try another folder or drop an .als, .flp or .logicx project here. Extract zipped projects first.':'Drop Ableton Live, FL Studio or Logic Pro projects and folders here, or scan your drives.';
   $('#scan').disabled=busy;$('#folder').disabled=busy;$('#refresh').disabled=busy||!lastScan;
 }
 function settings(){
-  dialog('Library settings','<p>Scan mounted disks or choose a folder. Setscope reads Ableton Live (.als), FL Studio (.flp) and referenced audio locally. No plug-ins run. Extract zipped projects before scanning.</p>'+
+  dialog('Library settings','<p>Scan mounted disks or choose a folder. Setscope reads Ableton Live (.als), FL Studio (.flp), Logic Pro (.logicx) and referenced audio locally. No plug-ins run. Extract zipped projects before scanning.</p>'+
     (lastScan?'<p><strong>Last scan · '+fullDate(lastScan.time)+'</strong><br>'+lastScan.found+' sets · '+lastScan.parsed+' parsed · '+lastScan.skipped+' paths skipped · '+lastScan.errors+' unreadable<br>'+esc(lastScan.targets.join(' · '))+'</p>':'<p>The example library uses synthesized audio. Your first scan replaces these examples.</p>')+
+    '<p>Right-click a project to reveal it or remove it from this library. Removed projects stay on disk and are skipped in future scans. Drop a project directly to bring it back.</p>'+
     '<p>Opened shows your last Setscope preview or, until then, the file access time reported by the system. This estimate can include reads by other apps.</p>'+
     '<p>Preview uses the saved tempo, original recordings, synthesized drums and sawtooth MIDI. Live volume and pan follow arrangement automation. FL automation is visual only. Plug-in effects and sends are skipped.</p>'+
     '<div class="actions"><button id="clear">Clear local index</button><button id="examples" class="outline">'+(demo?'My sets':'Examples')+'</button><button class="primary" id="choose">Add folder</button></div>');
-  $('#clear').disabled=loading || !real.size;
+  $('#clear').disabled=loading;
   $('#clear').onclick=async()=>{if(await api.clear()){real.clear();lastScan=null;scanUI(false);$('#dialog').close();setData(false);}};
   $('#examples').onclick=()=>{$('#dialog').close();setData(!demo);};
   $('#choose').disabled=loading;$('#choose').onclick=()=>{$('#dialog').close();api.scan('folder');};
@@ -480,7 +497,7 @@ function progress(m){
   $('#dir').textContent=m.dir;
   for(const r of m.rows||[]){
     const prev=real.get(r.file);
-    real.set(r.file,{...r,favorite:prev?.favorite,opened:prev?.opened});
+    real.set(r.file,{...r,favorite:prev?.favorite??r.favorite,opened:prev?.opened??r.opened});
   }
   for(const file of m.lost||[])real.delete(file);
   if(m.done){
@@ -494,7 +511,7 @@ function progress(m){
         $('#popover').hidden=true;
         switchTab(format(row),row);
       }else if(s.found)flush();
-      const result=!s.found?(s.folders?'No projects found':'Drop an .als or .flp file or a folder'):
+      const result=!s.found?(s.folders?'No projects found':'Drop an .als, .flp or .logicx project or a folder'):
         s.added+' added · '+(s.found-s.added)+' already indexed';
       return notify(result+(s.skipped?' · '+s.skipped+' skipped':'')+(s.errors?' · '+s.errors+' unreadable':''));
     }

@@ -5,3 +5,4 @@ runtimes/
 *.sqlite*
 .DS_Store
 *.flp
+*.logicx

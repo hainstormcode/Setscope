@@ -2,7 +2,7 @@
   "name": "setscope",
   "productName": "Setscope",
   "version": "1.3.1",
-  "description": "An offline library, preview player and project converter for Ableton Live and FL Studio",
+  "description": "An offline library, preview player and project converter for Ableton Live, FL Studio and Logic Pro",
   "main": "main.cjs",
   "private": true,
   "license": "UNLICENSED",

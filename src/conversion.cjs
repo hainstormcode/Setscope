@@ -19,12 +19,25 @@ function safe(name){
 }
 const names=a=>[...new Set(a)].join(', ');
 const location=(f,t)=>f.insert!=null?'Insert '+f.insert:f.channel!=null?'Channel '+(f.channel+1):t?.name;
-function plan(file){
+function plan(file,target){
   const from=path.extname(file).slice(1).toLowerCase(),fl=from==='flp';
-  if(!fl && from!=='als')throw Error('Choose an .als or .flp project.');
-  const to=fl?'als':'flp',name=path.basename(file);
-  const d=(fl?readFLP:readSet)(file,true,true);
-  const hash=createHash('sha256').update(fs.readFileSync(file));
+  const logic=from==='logicx';
+  if(!logic && !fl && from!=='als')throw Error('Choose an .als, .flp or .logicx project.');
+  const to=logic?target:fl?'als':'flp',name=path.basename(file),live=to==='als';
+  if(!['als','flp'].includes(to))throw Error('Choose Ableton Live or FL Studio as the destination.');
+  const hash=createHash('sha256').update(to);
+  let d;
+  if(logic){
+    const {bundle,readLogic}=require('./logic.cjs');
+    const source=bundle(file);
+    d=readLogic(file,true,source);
+    if(!d.tracks.length)throw Error(d.warning||'No readable Logic arrangement.');
+    hash.update(JSON.stringify(d));
+    d.settings={alternative:source.variant};
+  }else{
+    d=(fl?readFLP:readSet)(file,true,true);
+    hash.update(fs.readFileSync(file));
+  }
   // Rack samplers can be triggered by MIDI without appearing as audio clips.
   // Include their recordings for manual reassignment in the destination.
   const rack=fl?d.channels.filter(ch=>ch.type===0 && ch.sample).map(ch=>({
@@ -32,7 +45,11 @@ function plan(file){
   })):[];
   const {media,data}=resolveMedia(file,rack.length?{...d,tracks:[...d.tracks,{clips:rack}]}:d);
   const warnings=[],assets=[],plugins=[],tracks=[],settings=d.settings;
-  const bpm=clamp(d.bpm||120,fl?20:10,fl?999:522);
+  if(logic){
+    if(d.warning)warnings.push(d.warning);
+    warnings.push('Logic import uses the active alternative and starting tempo. Check repeated regions and edits. Rebuild instruments, effects, mixer settings, automation and Flex timing manually.');
+  }
+  const bpm=clamp(d.bpm||120,live?20:10,live?999:522);
   let [num,den]=d.meter.split('/').map(Number);
   if(!Number.isInteger(Math.log2(den))||den>32||num>32){
     num=den=4;warnings.push('Unsupported meter '+d.meter+' will use 4/4.');
@@ -42,11 +59,19 @@ function plan(file){
   const locators=d.locators.filter(l=>l.time>=0 && l.time<139810);
   if(locators.length!==d.locators.length)warnings.push('Out-of-range markers are omitted.');
   const p={from,to,name,tracks,locators,bpm,num,den,beats:d.beats,master:[],warnings};
-  const prefix=fl?'Samples/Imported/':'Audio/';
+  const prefix=live?'Samples/Imported/':'Audio/';
   const missing=[...data.missing];
   for(const [id,m] of media.entries()){
     const stat=fs.statSync(m.path),ext=path.extname(m.path);
     hash.update(JSON.stringify([m.path,stat.size,stat.mtimeMs]));
+    if(logic && /^\.caf$/i.test(ext) && !m.meta.encoded){
+      const {rate,frames,channels}=m.meta,size=frames*Math.min(channels,2)*4+44;
+      if(size>0xffffff00)throw Error('Core Audio recording exceeds the WAV size limit.');
+      assets.push({relative:prefix+(id+1)+'-'+safe(path.basename(m.path,ext))+'.wav',size,frames,rate,item:m,
+        clip:{kind:'audio',start:0,end:frames/rate/spb,offset:0,loopStart:0,loopEnd:0,coarse:0,fine:0}});
+      warnings.push('PCM Core Audio is converted to WAV (first two channels) for '+path.basename(m.path)+'.');
+      continue;
+    }
     if(!/^\.(wav|wave|aif|aiff|aifc|flac|mp3|ogg|m4a|aac|opus|wma)$/i.test(ext)){
       missing.push(path.basename(m.path));assets.push(null);continue;
     }
@@ -132,9 +157,9 @@ function plan(file){
     // A Live track cannot hold different rack instruments or overlapping
     // arrangement clips. Keep split parts adjacent to the source lane.
     function lane(kind,channel,start){
-      const existing=lanes.find(x=>x.type===kind && x.channel===channel && (!fl || !x.clips.length || x.clips.at(-1).end<=start+1e-7));
+      const existing=lanes.find(x=>x.type===kind && x.channel===channel && (!live || !x.clips.length || x.clips.at(-1).end<=start+1e-7));
       if(existing)return existing;
-      if(tracks.length>=(fl?1024:500))throw Error('Too many destination tracks. Split the arrangement into smaller projects.');
+      if(tracks.length>=(live?1024:500))throw Error('Too many destination tracks. Split the arrangement into smaller projects.');
       const ch=fl?t.channels.find(x=>x.id===channel):null;
       const label=t.name+(lanes.length?' · '+(ch?.name||kind)+' '+(lanes.length+1):'');
       const list=fl?[ch?.plugin].filter(Boolean):
@@ -193,7 +218,7 @@ function plan(file){
               clip.fine=stretch.cents%100;warps++;
             }
           }
-        }else{
+        }else if(!live){
           if(gain>1.815)levels++;
           const src=loopStart+offset;
           const [first,slope]=warpPoint(c,src,spb);
@@ -233,15 +258,16 @@ function plan(file){
   }
   if(!tracks.length)throw Error('No convertible tracks were found.');
   if(fl)toLive(p,settings.mixer,effects,embed);
-  else toMixer(p,d);
+  else if(!live)toMixer(p,d);
   const clips=tracks.reduce((n,t)=>n+t.clips.length,0);
   if(!clips && (d.clips||settings.session))throw Error('No transferable arrangement clips. Check missing samples or move Session clips to Arrangement first.');
   if(bytes>32*1024**3)throw Error('The project copy would exceed 32 GiB. Export smaller sections.');
-  if(!fl && tracks.filter(t=>t.type==='midi').reduce((n,t)=>n+t.clips.length,0)>999)throw Error('Over 999 FL patterns required. Consolidate MIDI clips first.');
+  if(!live && tracks.filter(t=>t.type==='midi').reduce((n,t)=>n+t.clips.length,0)>999)throw Error('Over 999 FL patterns required. Consolidate MIDI clips first.');
   const embedded=plugins.filter(f=>f.embedded.length),other=plugins.filter(f=>!f.embedded.length);
   if(embedded.length)warnings.push(embedded.length+' VST3 states embedded and saved as .vstpreset files for '+names(embedded.map(f=>f.name))+
     '. Matching plug-ins and libraries must be installed. The destination may require manual preset import. Only open trusted projects.');
-  if(other.length)warnings.push(other.length+' plug-in instances cannot be restored automatically. '+names(other.map(f=>f.name))+
+  if(logic && other.length)warnings.push('Reassign Logic plug-ins manually. '+names(other.map(f=>f.name))+'.');
+  else if(other.length)warnings.push(other.length+' plug-in instances cannot be restored automatically. '+names(other.map(f=>f.name))+
     '. Available state is saved in Presets. Raw .bin files are for recovery only.');
   if(!fl && d.devices.length)warnings.push('Live devices and racks need rebuilding. '+names(d.devices)+'.');
   const silent=tracks.filter(t=>t.type==='midi' && t.clips.length && !t.vst.some(s=>s.instrument));
@@ -260,7 +286,7 @@ function plan(file){
     }
     if(settings.arrangements.length>1)warnings.push('Only the selected Playlist arrangement is exported. '+d.arrangement+'.');
     warnings.push('Patterns become independent clips. Channels and overlaps may split into adjacent Live tracks. Automation moves onto its destination tracks. Colors use the nearest Live swatch.');
-  }else{
+  }else if(!live){
     if(settings.scenes)warnings.push('Session-only set. '+settings.session+' clips are laid out in scene order. Each scene lasts for its longest clip rounded up to a bar. Launch actions and scene tempo changes are omitted.');
     else if(settings.session)warnings.push(settings.session+' Session clips are outside the Arrangement and omitted.');
     if(settings.takes)warnings.push(settings.takes+' clips in take lanes are omitted.');
@@ -285,8 +311,8 @@ function plan(file){
   return {p,review,report,assets:assets.filter(Boolean),plugins,digest:hash.digest('hex')};
 }
 
-async function convert(file,parent,expected){
-  const {p,report,assets,plugins,digest}=plan(file);
+async function convert(file,parent,expected,target){
+  const {p,report,assets,plugins,digest}=plan(file,target);
   if(digest!==expected)throw Error('The source or its audio changed. Review the project again.');
   const name=safe(path.parse(file).name);
   const base=name+(p.to==='als'?' Live Project':' FL Studio');

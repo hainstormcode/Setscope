@@ -8,6 +8,11 @@ function candidates(setFile,c) {
   const norm=s=>s.replaceAll('\\','/');
   const rel=norm(c.relative||''), abs=norm(c.absolute||'');
   const files=[];
+  if(/\.logicx$/i.test(setFile) && rel){
+    const name=path.basename(rel);
+    files.push(path.join(setFile,'Media','Audio Files',name),path.join(base,'Audio Files',name),
+      path.join(setFile,'Media','Apple Loops',name),path.join(base,'Apple Loops',name));
+  }
   if(/\.flp$/i.test(setFile) && rel){
     // FL project exports often put the audio next to the project or in a
     // same-named directory, while the saved path still points to a factory pack.
@@ -36,7 +41,7 @@ function candidates(setFile,c) {
       files.push(path.join(base,folder,path.basename(p)));
     }
   }
-  return [...new Set(files)].filter(file=>/\.(?:wav|wave|aif|aiff|aifc|mp3|flac|ogg|opus|m4a|aac|webm)$/i.test(file) &&
+  return [...new Set(files)].filter(file=>/\.(?:wav|wave|aif|aiff|aifc|caf|mp3|flac|ogg|opus|m4a|aac|webm)$/i.test(file) &&
     !/^[\\/]{2}|^\/(?:dev|proc)\//i.test(file) && !file.slice(2).includes(':'));
 }
 function aiffRate(b,i){
@@ -48,12 +53,32 @@ function header(b,size) {
   const type=b.toString('ascii',0,4), format=b.toString('ascii',8,12);
   const wav=(type==='RIFF'||type==='RF64') && format==='WAVE';
   const aif=type==='FORM' && (format==='AIFF'||format==='AIFC');
-  if(!wav && !aif) {
+  // Core Audio files use 64-bit chunk lengths. The data chunk begins
+  // with an edit count, and -1 means that audio continues to EOF.
+  if(type==='caff'){
+    for(let i=8;i+12<=b.length;){
+      const name=b.toString('ascii',i,i+4),len=Number(b.readBigInt64BE(i+4)),start=i+12;
+      if(name==='data'){
+        offset=start+4;length=len===-1?size-offset:len-4;break;
+      }
+      if(len<0 || !Number.isSafeInteger(len))throw Error('Invalid CAF chunk');
+      if(name==='desc' && len>=32){
+        if(b.toString('ascii',start+8,start+12)!=='lpcm')throw Error('Compressed CAF is unsupported');
+        rate=b.readDoubleBE(start);
+        const flags=b.readUInt32BE(start+12);
+        float=!!(flags&1);be=!(flags&2);
+        channels=b.readUInt32BE(start+24);bits=b.readUInt32BE(start+28);
+        if(b.readUInt32BE(start+20)!==1 || b.readUInt32BE(start+16)!==channels*bits/8)
+          throw Error('Unsupported CAF sample layout');
+      }
+      i=start+len;
+    }
+  }else if(!wav && !aif) {
     if(!/^(?:ID3|OggS|fLaC)/.test(type) && !(b[0]===255 && (b[1]&224)===224) &&
       b.toString('ascii',4,8)!=='ftyp' && b.readUInt32BE(0)!==0x1a45dfa3) throw Error('Unrecognized audio header');
     return {encoded:true,size};
   }
-  for(let i=12;i+8<=b.length;){
+  if(wav || aif)for(let i=12;i+8<=b.length;){
     const name=b.toString('ascii',i,i+4), len=wav?b.readUInt32LE(i+4):b.readUInt32BE(i+4);
     const start=i+8;
     if(name==='fmt ' && wav) {

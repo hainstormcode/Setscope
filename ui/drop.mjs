@@ -26,7 +26,7 @@ export function bindFileDrop(root,hint,blocked,add,notify){
     const reason=blocked();
     if(reason)return notify(reason);
     const files=Array.from(e.dataTransfer.files);
-    if(!files.length)return notify('Drop a local .als or .flp file or a folder.');
+    if(!files.length)return notify('Drop a local .als, .flp or .logicx project or a folder.');
     try{await add(files);}
     catch(err){notify(err.message);}
   },true);

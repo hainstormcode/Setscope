@@ -1,5 +1,5 @@
 import {icon} from './icons.mjs';
-export const formats={als:'Ableton Live',flp:'FL Studio'};
+export const formats={als:'Ableton Live',flp:'FL Studio',logicx:'Logic Pro'};
 
 export function conversion(api,esc,onExport){
   const modal=document.querySelector('#conversion');
@@ -47,11 +47,11 @@ export function conversion(api,esc,onExport){
       };
     }
   }
-  async function review(file,fallback){
+  async function review(file,fallback,target){
     const id=++serial;
     show('Review conversion','<p>Reading arrangement, devices and audio references…</p>');
     try{
-      const plan=await api.review(file);
+      const plan=await api.review(file,target);
       if(id!==serial||!modal.open)return;
       if(plan||fallback)report(plan||fallback);
       else modal.close();

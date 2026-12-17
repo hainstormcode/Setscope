@@ -20,16 +20,19 @@ function handle(name,fn){
   });
 }
 function check(file){
-  if(typeof file!=='string' || !/\.(als|flp)$/i.test(file) || !db.known.get(file)) throw Error('Project is not indexed');
+  if(typeof file!=='string' || !/\.(als|flp|logicx)$/i.test(file) || !db.known.get(file)) throw Error('Project is not indexed');
 }
 function stopScan(){
   if(scanner)scanner.terminate();
   scanner=null;progress=null;emit('progress',{cancelled:true});
 }
-function scan(folders,drop=false){
+function scan(folders,drop=false,restore=false){
   if(scanner) return;
-  const cache=db.rows().map(r=>[r.file,[r.modified,r.bytes,!!r.error,r.overview===undefined || r.slots!==undefined]]);
-  const job=scanner=new Worker(worker,{workerData:{op:'scan',folders,cache,drop}});
+  const cache=db.rows().map(r=>[r.file,[r.modified,r.bytes,!!r.error,r.overview===undefined || r.slots!==undefined,r.stamp]]);
+  const excluded=new Set(db.excluded());
+  if(restore)for(const file of folders)excluded.delete(file);
+  const job=scanner=new Worker(worker,{workerData:{op:'scan',folders,cache,drop,excluded}});
+  job.excluded=excluded;
   function fail(err){if(job===scanner){stopScan();emit('fail',err.message);}}
   job.on('error',fail);
   job.on('exit',code=>{if(job===scanner && code)fail(Error('Scan stopped unexpectedly'));});
@@ -37,7 +40,9 @@ function scan(folders,drop=false){
     if(job!==scanner)return;
     if(msg.fatal)return fail(Error(msg.fatal));
     try{
-      if(msg.rows.length || msg.lost.length)db.batch(msg.rows,msg.lost);
+      // A menu action can race with a batch that the worker has already sent.
+      msg.rows=msg.rows.filter(row=>!excluded.has(row.file));
+      if(msg.rows.length || msg.lost.length)db.batch(msg.rows,msg.lost,restore);
       progress={stats:msg.stats,dir:msg.dir};
       if(msg.done) {
         // A one-off import should not redirect Refresh away from a regular scan.
@@ -90,9 +95,9 @@ function setup(){
     if(scanner)throw Error('Finish or stop the current scan before adding projects.');
     if(!Array.isArray(paths) || !paths.length ||
       paths.some(p=>typeof p!=='string' || !path.isAbsolute(p) || p.includes('\0'))){
-      throw Error('Drop local .als or .flp files or folders.');
+      throw Error('Drop local .als, .flp or .logicx projects or folders.');
     }
-    scan(paths.map(p=>path.resolve(p)),true);
+    scan(paths.map(p=>path.resolve(p)),true,true);
   });
   handle('scan',async mode=>{
     if(scanner)return;
@@ -108,18 +113,24 @@ function setup(){
   handle('stopScan',stopScan);
   handle('detail',detail);
   let pending,busy=false;
-  handle('review',async file=>{
+  handle('review',async (file,target)=>{
     if(busy)throw Error('A conversion is in progress.');
     if(file)check(file);
     else{
       const pick=await dialog.showOpenDialog(win,{title:'Choose a source project',properties:['openFile'],
-        filters:[{name:'Live sets and FL Studio projects',extensions:['als','flp']}]});
+        filters:[{name:'Projects',extensions:['als','flp',...(process.platform==='darwin'?['logicx']:[])]}]});
       if(pick.canceled)return null;
       file=pick.filePaths[0];
     }
-    const {review,digest}=await conversionJob({op:'review',file});
+    if(/\.logicx$/i.test(file) && !target){
+      const choice=await dialog.showMessageBox(win,{message:'Convert this Logic project to…',detail:path.basename(file),
+        buttons:['Ableton Live','FL Studio','Cancel'],cancelId:2});
+      if(choice.response===2)return null;
+      target=choice.response===0?'als':'flp';
+    }
+    const {review,digest}=await conversionJob({op:'review',file,target});
     const token=randomUUID();
-    pending={file,digest,token};
+    pending={file,digest,token,target};
     return {...review,token};
   });
   handle('convert',async token=>{
@@ -128,9 +139,9 @@ function setup(){
     try{
       const pick=await dialog.showOpenDialog(win,{title:'Choose a folder for the project copy',properties:['openDirectory','createDirectory']});
       if(pick.canceled)return null;
-      const {file,digest}=pending;
+      const {file,digest,target}=pending;
       pending=null;
-      const row=await conversionJob({op:'convert',file,digest,parent:pick.filePaths[0]});
+      const row=await conversionJob({op:'convert',file,digest,target,parent:pick.filePaths[0]});
       db.batch([row],[]);
       return row;
     }finally{busy=false;}
@@ -141,11 +152,24 @@ function setup(){
   });
   handle('favorite',(file,state)=>{check(file);db.mark.run(+!!state,file)});
   handle('reveal',file=>{check(file);shell.showItemInFolder(file);});
+  handle('projectMenu',file=>{
+    check(file);
+    Menu.buildFromTemplate([
+      {label:process.platform==='darwin'?'Show in Finder':'Show in File Explorer',click:()=>shell.showItemInFolder(file)},
+      {type:'separator'},
+      {label:'Remove from Setscope',click:()=>{
+        if(!db.known.get(file))return;
+        db.hide.run(file);
+        scanner?.excluded.add(file);
+        emit('removed',file);
+      }}
+    ]).popup({window:win});
+  });
   handle('clear',async ()=>{
     const answer=await dialog.showMessageBox(win,{type:'question',message:'Clear the local index and favorites?',detail:'All sets and recordings will stay on disk.',buttons:['Cancel','Clear index'],cancelId:0,defaultId:0});
     if(answer.response!==1)return false;
     stopScan();revision++;reader?.terminate();media=[];
-    db.db.exec('DELETE FROM sets; DELETE FROM options; VACUUM;');return true;
+    db.db.exec('DELETE FROM sets; DELETE FROM excluded; DELETE FROM options; VACUUM;');return true;
   });
   const menu=[
     ...(process.platform==='darwin'?[{role:'appMenu'}]:[]),

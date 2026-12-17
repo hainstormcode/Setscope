@@ -87,7 +87,7 @@ def appfiles(resources):
     app=resources/'app';app.mkdir()
     for file in ('main.cjs','preload.cjs'):shutil.copy2(file,app)
     for folder in ('ui','src','node_modules/sax'):
-        shutil.copytree(folder,app/folder,ignore=shutil.ignore_patterns('.*','*.als','*.flp'))
+        shutil.copytree(folder,app/folder,ignore=shutil.ignore_patterns('.*','*.als','*.flp','*.logicx'))
     (app/'package.json').write_text(json.dumps({k:v for k,v in pkg.items() if k not in ('scripts','devDependencies')}))
     shutil.copy2('node_modules/sax/LICENSE.md',resources/'LICENSE-sax.md')
     for file in ('README.md','NOTICES.md'):
@@ -155,7 +155,7 @@ def build(target):
         with zipfile.ZipFile(dest) as z:
             if target.startswith('darwin-') and z.getinfo('Setscope.app/').date_time[0]==1980:
                 raise ValueError('Mac app inherited the runtime archive timestamp')
-            if any(p.lower().endswith(('.als','.flp','.sqlite','.wav','.aif','.aiff')) for p in z.namelist()):
+            if any(p.lower().endswith(('.als','.flp','.logicx','.sqlite','.wav','.aif','.aiff')) for p in z.namelist()):
                 raise ValueError('Unexpected project, audio or catalog data')
             if z.testzip() is not None:raise ValueError('Archive integrity check failed')
             prefix={'source':'','win32-x64':'Setscope/resources/app/'}.get(target,'Setscope.app/Contents/Resources/app/')
